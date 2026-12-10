@@ -145,16 +145,17 @@ def test_bundled_demo_session(tmp_path, monkeypatch):
     click("🚀 세션 자료 모으기 & AI 색인 실행")
     report = app.session_state["ingest_report"]
     assert (report.photos_selected, report.transcript_paragraphs, report.pdf_pages,
-            report.web_documents, report.errors, report.vl_calls) == (3, 5, 3, 1, 0, 0)
+            report.web_documents, report.errors, report.vl_calls) == (4, 5, 3, 1, 0, 0)
     assert any("📅 수집된 행사 일정 · 세션 요약" == h.value for h in app.tabs[0].subheader)
-    assert any("10:20" in t.value for t in app.tabs[0].text)
+    assert any("14:55" in t.value for t in app.tabs[0].text)
     assert any("슬라이드 3장 · 전사 5문단 · PDF 0쪽" == c.value for c in app.tabs[0].caption)
-    assert all(link.paragraph_id for link in report.links[1:])
+    assert all(link.paragraph_id for link in report.links[1:3])
+    assert report.links[-1].session_id == "demo-afternoon" and not report.links[-1].paragraph_id
     store = app.session_state["pipeline"].wiki_store
 
     assert [Path(store.resolve_citation(f"sessions/{link.session_id}.md#{link.photo_id}")["locator"]).name
             for link in report.links] == ["slide_03_event_schedule.jpg", "slide_01_choice_compression.jpg",
-                                           "slide_02_trust_delegation.jpg"]
+                                           "slide_02_trust_delegation.jpg", "slide_04_afternoon_session.jpg"]
 
     click("발표에서는 AI가 소비자의 선택을 어떻게 바꾼다고 설명했나요?")
     choice = app.session_state["qa_result"]
@@ -167,7 +168,15 @@ def test_bundled_demo_session(tmp_path, monkeypatch):
     previews = app.chat_message[-1].image
     assert {img.captions[0] for img in previews} == {"📑 발표자료 · p.2", "📑 발표자료 · p.3"}
     assert len(previews) == 2
-    for result in (choice, submission):
+    click("이정민 대표의 행사는 어느 세션에서 몇 시에 진행되나요?")
+    speaker = app.session_state["qa_result"]
+    assert all(fact in speaker.answer for fact in ("이정민", "Track B", "14:55", "15:00", "Track A", "15:45"))
+    click("이번 Qwen 컨퍼런스에 어떤 행사들이 있고, AutoRAG 관련 세션은 무엇인가요?")
+    program = app.session_state["qa_result"]
+    assert all(fact in program.answer for fact in ("AI Model", "AX & Agent", "AutoRAG Hackathon", "AutoRAG Agent 소개", "이경록"))
+    for result in (speaker, program):
+        assert any(ref.source["kind"] == "web" for ref in result.citations)
+    for result in (choice, submission, speaker, program):
         assert not result.abstained
         assert all(store.resolve_citation(ref.citation_key) == ref.source for ref in result.citations)
 
