@@ -1,6 +1,6 @@
 # LifeLens
 
-LifeLens는 세미나와 회의에서 찍은 슬라이드 사진, 녹취(Tiro), 발표자료 PDF, 공식 웹 자료를 하나의 개인 위키(OKF v0.3)로 연결해 **원본 슬라이드·발화 문단 인용 대조**와 **링크드인 후기·출장보고서 초안 생성**까지 자동화하는 개인 지식 에이전트입니다.
+LifeLens는 세미나와 회의에서 찍은 슬라이드 사진, 녹취(Tiro), 발표자료 PDF, 공식 웹 자료를 하나의 **개인 위키**로 연결해 **원본 슬라이드·발화 문단 인용 대조**와 **링크드인 후기·4단 불릿 출장보고서 초안 생성**까지 자동화하는 개인 지식 에이전트입니다.
 
 > **시작 동기**: Mac mini의 개인 에이전트(Hermes Agent)에 Tiro MCP를 연결해 녹취를 LLM-Wiki로 정리하던 중, 스마트 안경 사진과 발표자료 PDF를 매번 수작업으로 끼워 넣어야 하는 병목을 해결하기 위해 만들었습니다. 오늘 해커톤 MVP는 로컬 폴더 수집과 `.env` 기반 읽기 전용 Tiro MCP 연동을 지원하는 단독 앱으로 검증했으며, UI와 분리된 파이프라인을 향후 개인 에이전트용 MCP 서버(`lifelens-mcp`)와 iCloud/Apple Photos 자동 수집으로 확장할 수 있도록 설계했습니다.
 
@@ -13,9 +13,51 @@ uv sync --locked
 PYTHONPATH=src uv run --locked streamlit run src/lifelens/app.py
 ```
 
-1. API 키 없이 실행하면 입력 폴더에 `samples/demo_session`이 표시됩니다. 다른 경로를 입력했다면 **🎯 데모 샘플 폴더 적용**으로 돌아오세요.
-2. **폴더 수집 실행**을 누르면 사진 4장, 전사 5문단, PDF 3쪽, 행사 웹 스냅샷 1건이 수집됩니다.
-3. **AI 질의 · 인용 채팅**에서 소비자 선택 질문과 제출 절차 질문을 누르고, 인용을 열어 발화 원문과 안내서 2·3쪽을 확인하세요. **후기 · 출장보고서**에서 `demo-session-04`를 선택하면 두 초안을 만들 수 있습니다.
+1. API 키 없이 실행하면 입력 폴더에 `samples/demo_session`이 자동으로 채워집니다. 다른 경로를 입력했다면 **🎯 데모 샘플 폴더 적용** 버튼으로 돌아오세요.
+2. 탭 1에서 **🚀 세션 자료 모으기 & AI 색인 실행**을 누르면 정제된 현장 슬라이드·시간표 사진 4장, 전사, PDF 3쪽, 행사 웹 스냅샷이 수집되고 행사 일정·세션 요약 카드가 바로 표시됩니다.
+3. 탭 2(**💬 AI 질의 · 인용 채팅**)에서 5종 예시 질문(소비자 선택 · 해커톤 마감/제출물 · 이정민 대표 세션 · Qwen 컨퍼런스/AutoRAG · 무근거 유보)을 클릭해 모바일 불릿 답변과 인라인 슬라이드/PDF·발화 원문을 대조하세요.
+4. 탭 3(**✍️ 후기 · 출장보고서**)에서 **링크드인 행사 후기 초안**과 **4단 불릿 출장보고서 초안**을 원클릭 생성할 수 있습니다. (전체 오프라인 자동화 테스트: `PYTHONPATH=src uv run --locked pytest -q` → **78 passed**)
+
+## 🗺️ 전체 시스템 구성도
+
+```mermaid
+flowchart LR
+  subgraph PRE["🗓️ Pre-event (행사 전)"]
+    P1["행사 URL · 이메일 · 시간표 사진"] --> P2["Event Context Generator<br/>트랙 선택 · 충돌 감지 · 1000자 압축"]
+    P2 --> P3["Tiro 사전 컨텍스트<br/>(1000자 Plain Text 복사)"]
+  end
+
+  subgraph IN["📥 입력 소스 (로컬 폴더 · Tiro MCP)"]
+    I1["스마트 안경 슬라이드<br/>& 행사 시간표 사진"]
+    I2["Tiro 녹취<br/>(읽기 전용 MCP / JSON)"]
+    I3["발표자료 PDF<br/>(Poppler + Vision OCR)"]
+    I4["공식 행사 웹<br/>(HTTPS / 스냅샷)"]
+  end
+
+  subgraph CORE["⚙️ LifeLens Core Engine"]
+    C1["EXIF 시간창 필터<br/>+ qwen3.8-flash VL OCR<br/>(SHA-256 디스크 캐시)"]
+    C2["개인 위키 병합 & Diff<br/>(중복 추가 0건 · 원본 해시 검증)"]
+    C3["AutoRAG Agent 2.17.2<br/>MinSync 0.7.10<br/>(qwen3.7-text-embedding)"]
+  end
+
+  subgraph OUT["💻 Streamlit UI & 결과물"]
+    O1["📂 자료 수집 · 노트<br/>실시간 진행 창 & 요약 카드"]
+    O2["💬 멀티턴 인용 채팅<br/>모바일 불릿 + 인라인 슬라이드/PDF"]
+    O3["✍️ 실전 결과물 초안<br/>개인 문체 링크드인 · 4단 출장보고서"]
+  end
+
+  I1 --> C1 --> C2
+  I2 --> C2
+  I3 --> C2
+  I4 --> C2
+  P2 -. "행사·세션 메타 연계" .-> C2
+  C2 --> C3
+  C2 --> O1
+  C3 --> O2
+  C2 --> O3
+```
+
+> **Phase 2 확장 로드맵**: UI와 분리된 파이프라인을 Mac mini 개인 에이전트(Hermes Agent)용 MCP 서버(`lifelens-mcp`)와 iCloud/Apple Photos 자동 동기화로 확장할 수 있도록 설계했습니다.
 
 네 번째 **🗓️ 행사 준비 (Tiro 1000자)** 탭은 행사 URL·등록 이메일·시간표에서 참석 일정을 만듭니다. 키 없이 시연하려면 다음 합성 일정을 붙여넣고 **행사 정보 분석 & 일정 생성**을 누르세요. 트랙을 선택해 확정하면 글자수를 확인하고 Tiro에 복사하거나 평문 파일로 내려받을 수 있습니다. 일정표 사진 판독에는 VL 모델 설정이 필요합니다.
 
@@ -30,8 +72,7 @@ PYTHONPATH=src uv run --locked streamlit run src/lifelens/app.py
 
 | 구성 요소 | 모델 / 버전 | 용도 |
 |---|---|---|
-| **텍스트·추론** | `deepseek-v4.1-flash` (Alibaba Cloud MaaS OpenAI 호환) | AutoRAG Agent 검색 추론, 근거 기반 인용 답변, 링크드인 후기·출장보고서 초안 생성 |
-| **멀티모달 OCR** | `qwen3.8-flash` | 스마트 안경 슬라이드 이미지 판독·요약 (EXIF 시간창 필터 + SHA-256 디스크 캐시) |
+| **텍스트·멀티모달** | `qwen3.8-flash` (Alibaba Cloud MaaS OpenAI 호환) | AutoRAG Agent 검색 추론, 모바일 불릿 멀티턴 인용 답변, 링크드인·출장보고서 초안 생성, 슬라이드 이미지 OCR (1280px 리사이즈 + SHA-256 디스크 캐시) |
 | **임베딩** | `qwen3.7-text-embedding` | AutoRAG MinSync 밀집 임베딩(1024차원) + BM25 하이브리드 색인 |
 | **검색 에이전트** | AutoRAG Agent (`@autorag/librarian 2.17.2`, MinSync `0.7.10`) | 런타임 OKF 위키 색인(`refresh`) 및 읽기 전용 모델 검색(`search --mode local --permission-mode readonly --json`) |
 | **PDF 로컬 OCR** | Poppler + macOS Vision (`VNRecognizeTextRequest`) | 이미지형 발표자료 PDF 페이지별 무료 온디바이스 OCR 및 페이지 이미지 인용 |
