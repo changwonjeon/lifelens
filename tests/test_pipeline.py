@@ -1,5 +1,6 @@
 # 합성 원본과 공급자 대역으로 수집 비용, 위키 변경 및 인용 무결성을 검증한다.
 import json
+import re
 import socket
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
@@ -404,6 +405,45 @@ def test_draft_fallback_and_model(setup):
     assert "합성 검토" in pipe.draft_output("session-04", "business_report").markdown
     qwen.chat_text.side_effect = TimeoutError()
     assert "로컬" in pipe.draft_output("session-04", "linkedin").status_note
+
+
+@pytest.mark.parametrize("mode", ["offline", "structured", "invalid_json", "unknown_key", "unknown_session_key"])
+def test_business_report_sections_and_citations(setup, mode):
+    root, config, qwen, rag = setup
+    pipe = LifeLensPipeline(config, qwen, rag)
+    pipe.ingest_folder(root)
+    keys = list(pipe.wiki_store.searchable_records())
+    key = keys[0]
+    report = dict(summary=["- 첫 문장입니다. 버릴 문장입니다."] * 3,
+                  event_info=["행사 정보입니다."] * 4,
+                  session_summary=[dict(text="합성 발표를\n검토했습니다. [근거 99]", citation_key=key)] * 6,
+                  insights=["다음 회의에서 검토합니다."] * 4, citation_keys=[key])
+    if mode == "offline":
+        pipe.qwen = None
+    if mode == "unknown_key":
+        report["citation_keys"].append("unknown")
+    if mode == "unknown_session_key":
+        report["session_summary"][0]["citation_key"] = "unknown"
+    qwen.response = "{" if mode == "invalid_json" else json.dumps(report)
+    draft = pipe.draft_output("session-04", "business_report")
+    sections = re.split(r"^## ", draft.markdown, flags=re.M)[1:]
+    assert [s.splitlines()[0] for s in sections] == [
+        "1. 요약", "2. 행사 정보", "3. 세션별 요약", "4. 결론 및 인사이트", "추천 슬라이드", "확인한 출처"]
+    for section, low, high in zip(sections, (3, 4, 6, 4), (4, 4, 10, 6)):
+        lines = [line for line in section.splitlines()[1:] if line and line != "---" and not line.startswith("**")]
+        assert low <= len(lines) <= high
+        assert all(re.fullmatch(r"- .+\.( \[근거 \d+\])?", line) for line in lines)
+    numbers = re.findall(r"^- .+ \[근거 (\d+)\]$", sections[2], flags=re.M)
+    assert len(numbers) == sections[2].count("\n- ")
+    referenced = {draft.citations[int(n)-1].citation_key for n in numbers}
+    assert {r.citation_key for r in draft.citations} == referenced | {r.citation_key for r in draft.recommended_slides}
+    assert "\n---\n\n## 추천 슬라이드" in draft.markdown
+    if mode == "structured":
+        assert "- 합성 발표를 검토했습니다. [근거 1]" in draft.markdown
+        assert "버릴 문장" not in draft.markdown and "[근거 99]" not in draft.markdown
+        assert referenced == {key}
+    else:
+        assert "로컬" in draft.status_note
 
 
 def test_pdf_without_vision_and_duplicate_inputs(tmp_path, monkeypatch):

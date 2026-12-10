@@ -37,7 +37,10 @@ def test_offline_user_flow(tmp_path, monkeypatch):
         assert not app.exception
     assert not app.exception
     assert any(item.label == "Tiro MCP에서 직접 불러오기" for item in app.expander)
-    assert any("TIRO_MCP_URL" in item.value for item in app.info)
+    assert any("로컬 JSON" in item.value for item in app.info)
+    assert [tab.label for tab in app.tabs] == ["📂 자료 수집 · 노트", "💬 AI 질의 · 인용 채팅", "✍️ 후기 · 출장보고서"]
+    assert [box.label for box in app.checkbox] == ["AutoRAG Agent 사용", "QWEN API 슬라이드 OCR 사용", "공식 웹 페이지 함께 수집"]
+    assert app.slider(key="max_vl_images").max == 10
     assert app.slider(key="time_margin_minutes").value == 5
     for question in ["발표에서는 AI가 소비자의 선택을 어떻게 바꾼다고 설명했나요?",
                      "해커톤에서 자유주제는 언제까지 마감이고, 제출물과 제출 절차는 무엇인가요?",
@@ -58,7 +61,7 @@ def test_offline_user_flow(tmp_path, monkeypatch):
     history = list(app.session_state["chat_history"])
     assert len(history) == 5 and history[-1]["query"] == "Copper"
     assert len(app.chat_message) == 2 * len(history)
-    assert sum(e.label == "⚙️ 시스템 진행 과정 (AutoRAG · Qwen API)" for e in app.expander) == len(history)
+    assert sum(e.label == "⚙️ 진행 과정 (AutoRAG · QWEN API)" for e in app.expander) == len(history)
     assert any(m.value == history[-1]["result"].trace[-1] for m in app.markdown)
     assert any(m.value == report.trace[-1] for m in app.markdown)
     result = app.session_state["qa_result"]
