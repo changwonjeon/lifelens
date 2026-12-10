@@ -146,7 +146,7 @@ with ingest:
     if sessions:
         sid = st.selectbox("위키 세션", sessions, format_func=lambda s: clean(titles[s]))
         prefix = f"sessions/{sid}.md"
-        with st.expander("OKF v0.3 세션 Markdown"):
+        with st.expander("정리된 세션 노트 보기"):
             st.code(clean((store.wiki_dir / prefix).read_text()), language="markdown")
         timeline = []
         for key, row in rows.items():
@@ -161,7 +161,7 @@ with ingest:
         if state.last_diff:
             st.code(clean(state.last_diff), language="diff")
         else:
-            st.success("변경 없음 (멱등성 확인: 추가 0건)")
+            st.success("이미 반영된 자료입니다 (중복 추가 0건)")
 
 with qa:
     presets = ["발표에서는 AI가 소비자의 선택을 어떻게 바꾼다고 설명했나요?",
