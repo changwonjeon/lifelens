@@ -375,7 +375,9 @@ class LifeLensPipeline:
         if not findings:
             return DraftResult(kind, session_id, ABSTENTION, slides, [], "검증된 본문 부족")
         page = self.wiki_store.wiki_dir / f"sessions/{session_id}.md"
-        title = yaml.safe_load(page.read_text().split("---\n", 2)[1])["title"]
+        raw_page = page.read_text(encoding="utf-8")
+        fm = re.match(r"^---\n(.*?)\n---\n", raw_page, re.S)
+        title = yaml.safe_load(fm.group(1))["title"] if fm else session_id
         highlights = findings[:3]
         insights = [(r.source["text"][:400], r) for r in highlights]
         note = "로컬 원문 기반 초안"
@@ -414,7 +416,7 @@ class LifeLensPipeline:
                 f"- {r.source['locator']} · {r.source.get('page_number') or r.source.get('captured_utc')}"
                 for r in slides)]
         cited = {r.citation_key: r for _, r in insights}
-        for r in slides + refs:
+        for r in slides:
             cited.setdefault(r.citation_key, r)
         references = []
         for i, (key, ref) in enumerate(cited.items(), 1):
