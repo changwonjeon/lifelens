@@ -33,12 +33,12 @@ class QwenClient:
         if not config.api_key or not config.base_url:
             raise MissingConfig("Qwen credentials are missing")
         self.client = OpenAI(api_key=config.api_key, base_url=config.base_url,
-                             timeout=15.0, max_retries=0)
+                             timeout=25.0, max_retries=0)
 
     def _call(self, method, model, **kwargs):
         if not model:
             raise MissingConfig("Qwen model is missing")
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 25
         for attempt in range(2):
             try:
                 remaining = deadline - time.monotonic()
@@ -71,8 +71,9 @@ class QwenClient:
         buffer = io.BytesIO()
         with Image.open(image_path) as original:
             image = ImageOps.exif_transpose(original).convert("RGB")
+            image.thumbnail((1280, 1280))
             image.info.clear()
-            image.save(buffer, "JPEG", quality=90)
+            image.save(buffer, "JPEG", quality=82)
         uri = "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
         prompt = ("Transcribe the slide in its original languages. Return only a JSON object "
                   "with strings title, ocr_text, uncertainty and a string array key_points. "
