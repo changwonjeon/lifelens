@@ -11,7 +11,7 @@ from PIL import Image
 
 from lifelens.autorag_client import SearchError, SearchResult
 from lifelens.config import LifeLensConfig
-from lifelens.ingest import (filter_photos_for_transcript, load_photo, load_tiro_json,
+from lifelens.ingest import (filter_photos_for_transcript, is_event_info_photo, load_photo, load_tiro_json,
                              load_web_sources, scan_folder)
 from lifelens.pipeline import ABSTENTION, LifeLensPipeline
 from lifelens.qwen_client import QwenClient
@@ -112,6 +112,23 @@ def test_window_and_cap(setup):
     report = LifeLensPipeline(config, qwen, rag).ingest_folder(root, max_vl_images=1)
     assert (report.photos_scanned, report.photos_selected, report.unsupported_count) == (20, 1, 1)
     assert qwen.images == ["sample-1.jpg"]
+
+
+@pytest.mark.parametrize("locator", ["Event_SCHEDULE.jpg", "event/board.jpg"])
+def test_early_event_photo_has_priority_and_session_context(setup, locator):
+    root, config, qwen, rag = setup
+    path = root / locator
+    path.parent.mkdir(exist_ok=True)
+    photo(root, 3, -120).rename(path)
+    event = load_photo(path, root)
+    slide = load_photo(root / "sample-1.jpg", root)
+    record = load_tiro_json(root / "recording.json", root)
+    assert is_event_info_photo(event) and not is_event_info_photo(slide)
+    assert filter_photos_for_transcript([slide, event], record, margin_minutes=5, max_photos=1) == [event]
+    report = LifeLensPipeline(config, qwen, rag).ingest_folder(root, max_vl_images=2)
+    assert qwen.images == [path.name, "sample-1.jpg"]
+    assert report.links[0].session_id == record.session_id and report.links[0].paragraph_id is None
+    assert "🗓️ 행사 전체 안내·시간표 사진 1장 자동 포함" in report.trace
 
 
 def test_missing_offset_and_mtime(tmp_path):
@@ -275,7 +292,7 @@ def test_multiple_sessions_share_default_budget(setup):
     for i in range(3, 10):
         photo(root, i, 120 + i)
     report = LifeLensPipeline(config, qwen, rag).ingest_folder(root)
-    assert report.photos_scanned == 9 and len(qwen.images) == report.photos_selected == 5
+    assert report.photos_scanned == 9 and len(qwen.images) == report.photos_selected == 6
     assert {link.session_id for link in report.links} == {"session-04", "second"}
     assert any(link.session_id == "second" and link.paragraph_id for link in report.links)
 

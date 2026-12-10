@@ -46,20 +46,47 @@ def normalize_path(key):
     state[key] = compact(state[key])
 
 
+def visual_path(row):
+    if row["kind"] == "pdf":
+        root = data_dir.absolute() / "cache/pdf_pages" / row["sha256"]
+        return safe_path(Path(row["page_image_path"]), root)
+    root = Path(row["base_dir"])
+    return safe_path(root / row["locator"], root)
+
+
 def show_image(row, width="content"):
     try:
-        if row["kind"] == "pdf":
-            root = data_dir.absolute() / "cache/pdf_pages" / row["sha256"]
-            path = safe_path(Path(row["page_image_path"]), root)
-            caption = f"PDF {row['page_number']}쪽"
-        else:
-            root = Path(row["base_dir"])
-            path = safe_path(root / row["locator"], root)
-            caption = f"{path.name} · {row['captured_utc']}"
+        path = visual_path(row)
+        caption = f"PDF {row['page_number']}쪽" if row["kind"] == "pdf" else f"{path.name} · {row['captured_utc']}"
         with Image.open(path) as img:
             st.image(img.copy(), caption=clean(caption), width=width)
     except (OSError, ValueError):
         st.info("원본 이미지를 열 수 없습니다.")
+
+
+def show_chat_previews(citations):
+    seen = set()
+    for citation in citations:
+        if citation.source["kind"] not in {"photo", "pdf"}:
+            continue
+        row = store.resolve_citation(citation.citation_key)
+        if not row:
+            continue
+        path = visual_path(row)
+        if path in seen:
+            continue
+        try:
+            with Image.open(path) as img:
+                preview = img.copy()
+        except (OSError, ValueError):
+            continue
+        if not seen:
+            columns = st.columns(2)
+        caption = f"📑 발표자료 · p.{row['page_number']}" if row["kind"] == "pdf" else f"📷 슬라이드 · {path.name}"
+        columns[len(seen)].image(preview, caption=clean(caption), use_container_width=True)
+        seen.add(path)
+        if len(seen) == 2:
+            break
 
 
 demo_dir = Path(__file__).resolve().parents[2] / "samples/demo_session"
@@ -89,7 +116,7 @@ with st.sidebar:
     with st.expander("⚙️ 고급 설정"):
         margin = st.slider("녹음 전후 사진 포함 범위 (분)", 5, 240, 5, key="time_margin_minutes",
                            help="녹음 시작 전과 종료 후에 찍은 사진을 몇 분까지 포함할지 정합니다.")
-        limit = st.slider("최대 슬라이드 분석 수", 1, 10, 5, key="max_vl_images")
+        limit = st.slider("최대 슬라이드 분석 수", 1, 10, 6, key="max_vl_images")
     config = replace(base, data_dir=data_dir)
     if state.get("pipeline_config") != config:
         state.pop("tiro_notes", None)
@@ -256,6 +283,7 @@ with qa:
                     st.warning(clean(result.answer))
                 else:
                     st.markdown(clean(result.answer))
+                    show_chat_previews(result.citations)
                 for c_idx, citation in enumerate(result.citations):
                     if st.button(clean(citation.citation_key), key=f"cite_{idx}_{c_idx}"):
                         state.selected_citation_key = citation.citation_key

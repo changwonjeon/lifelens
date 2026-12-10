@@ -140,9 +140,21 @@ def window_distance(photo, transcript):
                (photo.captured_utc - end).total_seconds())
 
 
-def filter_photos_for_transcript(photos, transcript, margin_minutes=5, max_photos=5):
-    ranked = sorted(photos, key=lambda p: (window_distance(p, transcript), p.captured_utc, p.locator))
-    return [p for p in ranked if window_distance(p, transcript) <= margin_minutes * 60][:max(0, max_photos)]
+def is_event_info_photo(photo: PhotoItem) -> bool:
+    path = Path(photo.locator)
+    keywords = ("schedule", "agenda", "timetable", "program", "시간표", "안내", "일정")
+    return "event" in path.parts or any(word in path.name.lower() for word in keywords)
+
+
+def filter_photos_for_transcript(photos, transcript, margin_minutes=5, max_photos=6):
+    candidates = []
+    for photo in photos:
+        event = is_event_info_photo(photo)
+        distance = window_distance(photo, transcript)
+        if event or distance <= margin_minutes * 60:
+            candidates.append((not event, distance, photo))
+    candidates.sort(key=lambda x: (x[0], x[1], x[2].captured_utc, x[2].locator))
+    return [photo for _, _, photo in candidates[:max(0, max_photos)]]
 
 
 class _Body(HTMLParser):

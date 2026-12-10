@@ -41,6 +41,7 @@ def test_offline_user_flow(tmp_path, monkeypatch):
     assert [tab.label for tab in app.tabs] == ["📂 자료 수집 · 노트", "💬 AI 질의 · 인용 채팅", "✍️ 후기 · 출장보고서"]
     assert [box.label for box in app.checkbox] == ["AutoRAG Agent 사용", "QWEN API 슬라이드 OCR 사용", "공식 웹 페이지 함께 수집"]
     assert app.slider(key="max_vl_images").max == 10
+    assert app.slider(key="max_vl_images").value == 6
     assert app.slider(key="time_margin_minutes").value == 5
     for question in ["발표에서는 AI가 소비자의 선택을 어떻게 바꾼다고 설명했나요?",
                      "해커톤에서 자유주제는 언제까지 마감이고, 제출물과 제출 절차는 무엇인가요?",
@@ -88,6 +89,14 @@ def test_offline_user_flow(tmp_path, monkeypatch):
     assert any(item.value == "원본 SHA-256 일치" for item in app.success)
     app.button(key="cite_4_0").click().run()
     assert app.session_state["selected_citation_key"] == citation and len(app.chat_message) == 14
+    app.chat_input[0].set_value("Photo at").run()
+    assert not app.exception
+    assert {img.captions[0] for img in app.chat_message[-1].image} == {
+        "📷 슬라이드 · sample-1.jpg", "📷 슬라이드 · sample-2.jpg"}
+    (root / "sample-2.jpg").write_bytes(b"changed")
+    app.run()
+    assert not app.exception
+    assert [img.captions for img in app.chat_message[-1].image] == [["📷 슬라이드 · sample-1.jpg"], ["📑 발표자료 · p.1"]]
     click("대화 초기화")
     assert not app.chat_message and app.session_state["chat_history"] == []
     assert app.session_state["selected_citation_key"] is None and app.session_state["qa_result"] is None
@@ -135,9 +144,13 @@ def test_bundled_demo_session(tmp_path, monkeypatch):
     click("폴더 수집 실행")
     report = app.session_state["ingest_report"]
     assert (report.photos_selected, report.transcript_paragraphs, report.pdf_pages,
-            report.web_documents, report.errors, report.vl_calls) == (2, 5, 3, 1, 0, 0)
-    assert all(link.paragraph_id for link in report.links)
+            report.web_documents, report.errors, report.vl_calls) == (3, 5, 3, 1, 0, 0)
+    assert all(link.paragraph_id for link in report.links[1:])
     store = app.session_state["pipeline"].wiki_store
+
+    assert [Path(store.resolve_citation(f"sessions/{link.session_id}.md#{link.photo_id}")["locator"]).name
+            for link in report.links] == ["slide_03_event_schedule.jpg", "slide_01_choice_compression.jpg",
+                                           "slide_02_trust_delegation.jpg"]
 
     click("발표에서는 AI가 소비자의 선택을 어떻게 바꾼다고 설명했나요?")
     choice = app.session_state["qa_result"]
@@ -147,6 +160,9 @@ def test_bundled_demo_session(tmp_path, monkeypatch):
     submission = app.session_state["qa_result"]
     assert all(fact in submission.answer for fact in ("17:40", "팀 대표", "구글 폼", "1회", "GitHub", "3분 이하 YouTube"))
     assert {2, 3} <= {ref.source["page_number"] for ref in submission.citations if ref.source["kind"] == "pdf"}
+    previews = app.chat_message[-1].image
+    assert {img.captions[0] for img in previews} == {"📑 발표자료 · p.2", "📑 발표자료 · p.3"}
+    assert len(previews) == 2
     for result in (choice, submission):
         assert not result.abstained
         assert all(store.resolve_citation(ref.citation_key) == ref.source for ref in result.citations)
