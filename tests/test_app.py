@@ -1,6 +1,8 @@
 # 외부 연결 없이 수집, 인용 선택과 두 초안의 화면 상태를 검증한다.
 import os
+import secrets
 import socket
+from unittest.mock import Mock
 from pathlib import Path
 
 import pytest
@@ -9,14 +11,18 @@ from streamlit.testing.v1 import AppTest
 from test_pipeline import photo, text_pdf, tiro
 
 
-def test_offline_user_flow(tmp_path, monkeypatch):
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
     for key in list(os.environ):
-        if key.startswith(("QWEN_", "LIFELENS_", "AUTORAG_")):
+        if key.startswith(("QWEN_", "LIFELENS_", "AUTORAG_", "TIRO_")):
             monkeypatch.delenv(key)
     def blocked(*args, **kwargs):
         pytest.fail("Unexpected external connection")
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket, "getaddrinfo", blocked)
+
+
+def test_offline_user_flow(tmp_path, monkeypatch):
     root = tmp_path / "inputs"
     (root / "web").mkdir(parents=True)
     (root / "web/demo.md").write_text("Synthetic geode summary")
@@ -30,10 +36,21 @@ def test_offline_user_flow(tmp_path, monkeypatch):
         next(button for button in app.button if button.label == label).click().run()
         assert not app.exception
     assert not app.exception
+    assert any(item.label == "Tiro MCP에서 직접 불러오기" for item in app.expander)
+    assert any("TIRO_MCP_URL" in item.value for item in app.info)
+    assert app.slider(key="time_margin_minutes").value == 5
+    for question in ["발표에서는 AI가 소비자의 선택을 어떻게 바꾼다고 설명했나요?",
+                     "해커톤에서 자유주제는 언제까지 마감이고, 제출물과 제출 절차는 무엇인가요?",
+                     "이정민 대표의 행사는 어느 세션에서 몇 시에 진행되나요?",
+                     "이번 Qwen 컨퍼런스에 어떤 행사들이 있고, AutoRAG 관련 세션은 무엇인가요?"]:
+        click(question)
+        assert app.session_state["question"] == question
+    photo(root, 2, -100)
+    app.slider(key="time_margin_minutes").set_value(120)
     click("폴더 수집 실행")
     report = app.session_state["ingest_report"]
     assert (report.photos_selected, report.transcript_paragraphs, report.pdf_pages,
-            report.web_documents, report.errors) == (1, 2, 1, 1, 0)
+            report.web_documents, report.errors) == (2, 2, 1, 1, 0)
     assert app.session_state["last_diff"]
     app.text_input(key="question").set_value("Copper")
     click("질문하기")
@@ -59,3 +76,28 @@ def test_offline_user_flow(tmp_path, monkeypatch):
     click(key)
     assert app.session_state["selected_citation_key"] == key
     assert any(item.value == "원본 SHA-256 일치" for item in app.success)
+
+
+def test_configured_import(tmp_path, monkeypatch):
+    guid = secrets.token_hex(8)
+    notes = [{"noteGuid": guid, "title": "Lab"}]
+    client = Mock()
+    client.list_notes.return_value = notes
+
+    def save(selected, folder):
+        assert selected == guid and folder.resolve() == tmp_path / "tiro_imports"
+        folder.mkdir(parents=True)
+        return tiro(folder)
+
+    client.import_note_to_folder.side_effect = save
+    monkeypatch.setattr("lifelens.tiro_client.TiroMCPClient", lambda config: client)
+    monkeypatch.setenv("TIRO_MCP_URL", "https://" + guid + ".invalid")
+    monkeypatch.setenv("TIRO_MCP_ACCESS_TOKEN", secrets.token_hex())
+    monkeypatch.setenv("LIFELENS_DATA_DIR", str(tmp_path))
+    app = AppTest.from_file(str(Path(__file__).parents[1] / "src/lifelens/app.py")).run()
+    next(b for b in app.button if b.label == "Tiro 노트 목록 조회").click().run()
+    assert app.session_state["tiro_notes"] == notes
+    assert next(s for s in app.selectbox if s.label == "Tiro 노트").options == ["Lab"]
+    next(b for b in app.button if b.label == "선택한 노트 가져오기 & 수집").click().run()
+    assert not app.exception and app.session_state["ingest_report"].transcript_paragraphs == 2
+    client.list_notes.assert_called_once_with()

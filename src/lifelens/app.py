@@ -10,6 +10,7 @@ from PIL import Image
 from lifelens.config import LifeLensConfig
 from lifelens.ingest import safe_path
 from lifelens.pipeline import LifeLensPipeline
+from lifelens.tiro_client import TiroMCPClient, TiroMCPError
 
 st.set_page_config(page_title="LifeLens", layout="wide")
 st.title("LifeLens")
@@ -22,7 +23,7 @@ base = LifeLensConfig.from_env()
 
 def clean(value):
     text = str(value)
-    for secret in (base.api_key, base.base_url):
+    for secret in (base.api_key, base.base_url, base.tiro_mcp_url, base.tiro_mcp_access_token, base.tiro_workspace_guid):
         if secret:
             text = text.replace(secret, "[비공개]")
     return re.sub(r"/Users/[^/\s]+(?:/[^\s)`]+)?", "[로컬 경로]", text)
@@ -59,11 +60,13 @@ with st.sidebar:
     data_dir = Path(st.text_input("데이터 폴더", compact(base.data_dir), key="data_path",
                          on_change=normalize_path, args=("data_path",))).expanduser()
     limit = st.number_input("최대 VL 이미지", 0, 100, 5)
+    margin = st.slider("사진 시간창 여유 (분)", 5, 240, 5, key="time_margin_minutes")
     allow_web = st.checkbox("allow_web", False)
     run_vl = st.checkbox("run_vl", base.vision_ready())
     use_rag = st.checkbox("use_autorag", base.embedding_ready() and base.text_ready())
     config = replace(base, data_dir=data_dir)
     if state.get("pipeline_config") != config:
+        state.pop("tiro_notes", None)
         state.pipeline = LifeLensPipeline(config)
         state.pipeline_config = config
         for name in ("ingest_report", "qa_result", "selected_citation_key", "draft_result", "last_diff"):
@@ -74,14 +77,38 @@ with st.sidebar:
                          (base.vl_model or "qwen3.8-flash", base.vision_ready()),
                          (base.embedding_model or "qwen3.7-text-embedding", base.embedding_ready())):
         st.badge(clean(label) + (" · 설정됨" if ready else " · 미설정"))
+    st.badge("Tiro MCP: 준비됨" if config.tiro_mcp_ready() else "Tiro MCP: .env 미설정 (로컬 JSON 폴백)")
     st.badge("AutoRAG Agent · " + ("색인됨" if pipe.indexed else "색인 대기" if use_rag else "비활성"))
 
 ingest, qa, drafting = st.tabs(["수집 & 위키 Diff", "질의 & 원본 인용 (Q&A)", "실전 결과물 초안"])
 with ingest:
-    if st.button("폴더 수집 실행"):
+    folder = input_dir if st.button("폴더 수집 실행") else None
+    with st.expander("Tiro MCP에서 직접 불러오기"):
+        if not config.tiro_mcp_ready():
+            st.info(".env에 TIRO_MCP_URL과 TIRO_MCP_ACCESS_TOKEN을 설정하세요. 로컬 JSON은 입력 폴더에서 수집할 수 있습니다.")
+        else:
+            try:
+                if st.button("Tiro 노트 목록 조회"):
+                    state.pop("tiro_notes", None)
+                    state.tiro_notes = TiroMCPClient(config).list_notes()
+                notes = state.get("tiro_notes")
+                if notes:
+                    index = st.selectbox("Tiro 노트", range(len(notes)),
+                                         format_func=lambda i: clean(notes[i].get("title") or f"노트 {i+1}"))
+                    if st.button("선택한 노트 가져오기 & 수집"):
+                        imported = TiroMCPClient(config).import_note_to_folder(
+                            notes[index]["noteGuid"], data_dir / "tiro_imports")
+                        folder = imported.parent
+                elif notes == []:
+                    st.info("가져올 노트가 없습니다.")
+            except TiroMCPError as exc:
+                st.error(str(exc))
+            except OSError:
+                st.error("Tiro 노트를 저장할 폴더의 접근 권한을 확인하세요.")
+    if folder is not None:
         try:
-            report = pipe.ingest_folder(input_dir, allow_web=allow_web, run_vl=run_vl,
-                                        max_vl_images=limit, refresh_autorag=use_rag)
+            report = pipe.ingest_folder(folder, allow_web=allow_web, run_vl=run_vl,
+                                        max_vl_images=limit, time_margin_minutes=margin, refresh_autorag=use_rag)
             state.ingest_report = report
             state.last_diff = report.wiki_update.diff_text
         except (OSError, ValueError):
@@ -126,6 +153,8 @@ with ingest:
 with qa:
     presets = ["발표에서는 AI가 소비자의 선택을 어떻게 바꾼다고 설명했나요?",
                "해커톤에서 자유주제는 언제까지 마감이고, 제출물과 제출 절차는 무엇인가요?",
+               "이정민 대표의 행사는 어느 세션에서 몇 시에 진행되나요?",
+               "이번 Qwen 컨퍼런스에 어떤 행사들이 있고, AutoRAG 관련 세션은 무엇인가요?",
                "Session 04에서 발표된 내년 분기 매출 목표 수치는 얼마인가요?"]
     submitted = None
     for question in presets:
