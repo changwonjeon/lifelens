@@ -2,6 +2,8 @@
 
 LifeLens는 세미나와 회의에서 찍은 슬라이드 사진, 녹취(Tiro), 발표자료 PDF, 공식 웹 자료를 하나의 **개인 위키**로 연결해 **원본 슬라이드·발화 문단 인용 대조**와 **링크드인 후기·4단 불릿 출장보고서 초안 생성**까지 자동화하는 개인 지식 에이전트입니다.
 
+- **🎬 2분 10초 실제 동작 데모 영상**: [Google Drive 바로 보기](https://drive.google.com/file/d/1JE0EEBLEsVy8yjaT87rUTUvTxie12OOP/view?usp=sharing)
+
 > **시작 동기**: Mac mini의 개인 에이전트(Hermes Agent)에 Tiro MCP를 연결해 녹취를 LLM-Wiki로 정리하던 중, 스마트 안경 사진과 발표자료 PDF를 매번 수작업으로 끼워 넣어야 하는 병목을 해결하기 위해 만들었습니다. 오늘 해커톤 MVP는 로컬 폴더 수집과 `.env` 기반 읽기 전용 Tiro MCP 연동을 지원하는 단독 앱으로 검증했으며, UI와 분리된 파이프라인을 향후 개인 에이전트용 MCP 서버(`lifelens-mcp`)와 iCloud/Apple Photos 자동 수집으로 확장할 수 있도록 설계했습니다.
 
 ## 심사위원 빠른 시연 (1분 실행 가이드)
