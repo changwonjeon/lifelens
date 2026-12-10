@@ -4,6 +4,19 @@ LifeLens는 세미나와 회의에서 찍은 슬라이드 사진, 녹취(Tiro), 
 
 > **시작 동기**: Mac mini의 개인 에이전트(Hermes Agent)에 Tiro MCP를 연결해 녹취를 LLM-Wiki로 정리하던 중, 스마트 안경 사진과 발표자료 PDF를 매번 수작업으로 끼워 넣어야 하는 병목을 해결하기 위해 만들었습니다. 오늘 해커톤 MVP는 로컬 폴더 수집과 `.env` 기반 읽기 전용 Tiro MCP 연동을 지원하는 단독 앱으로 검증했으며, UI와 분리된 파이프라인을 향후 개인 에이전트용 MCP 서버(`lifelens-mcp`)와 iCloud/Apple Photos 자동 수집으로 확장할 수 있도록 설계했습니다.
 
+## 심사위원 빠른 시연 (API 키 없이 1분 체험)
+
+공개 저장소에 [합성 세션 자료](samples/demo_session/)가 포함되어 있습니다. Python 3.12, uv와 Poppler(`pdfinfo`, `pdftotext`, `pdftoppm`)를 준비하고 저장소 루트에서 실행하세요.
+
+```sh
+uv sync --locked
+PYTHONPATH=src uv run --locked streamlit run src/lifelens/app.py
+```
+
+1. API 키 없이 실행하면 입력 폴더에 `samples/demo_session`이 표시됩니다. 다른 경로를 입력했다면 **🎯 데모 샘플 폴더 적용**으로 돌아오세요.
+2. **폴더 수집 실행**을 누르면 사진 2장, 전사 5문단, PDF 3쪽, 행사 웹 스냅샷 1건이 수집됩니다.
+3. **AI 질의 · 인용 채팅**에서 소비자 선택 질문과 제출 절차 질문을 누르고, 인용을 열어 발화 원문과 안내서 2·3쪽을 확인하세요. **후기 · 출장보고서**에서 `demo-session-04`를 선택하면 두 초안을 만들 수 있습니다.
+
 ## 사용 모델 및 에이전트 구성
 
 | 구성 요소 | 모델 / 버전 | 용도 |

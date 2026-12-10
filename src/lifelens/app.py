@@ -62,12 +62,23 @@ def show_image(row, width="content"):
         st.info("원본 이미지를 열 수 없습니다.")
 
 
+demo_dir = Path(__file__).resolve().parents[2] / "samples/demo_session"
+default_dir = demo_dir if "LIFELENS_INPUT_DIR" not in os.environ and demo_dir.is_dir() else base.input_dir
+state.setdefault("input_path", compact(default_dir))
+
+
+def apply_demo_folder():
+    state.input_path = compact(demo_dir)
+
+
 with st.sidebar:
     st.header("LifeLens")
     st.caption("세미나·회의 기록 AI 어시스턴트")
     st.subheader("폴더 설정")
-    input_dir = Path(st.text_input("입력 폴더", compact(base.input_dir), key="input_path",
+    input_dir = Path(st.text_input("입력 폴더", key="input_path",
                           on_change=normalize_path, args=("input_path",))).expanduser()
+    if demo_dir.is_dir():
+        st.button("🎯 데모 샘플 폴더 적용", on_click=apply_demo_folder)
     data_dir = Path(st.text_input("데이터 폴더", compact(base.data_dir), key="data_path",
                          on_change=normalize_path, args=("data_path",))).expanduser()
     st.subheader("AI 엔진 설정")

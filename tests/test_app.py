@@ -116,3 +116,51 @@ def test_configured_import(tmp_path, monkeypatch):
     next(b for b in app.button if b.label == "선택한 노트 가져오기 & 수집").click().run()
     assert not app.exception and app.session_state["ingest_report"].transcript_paragraphs == 2
     client.list_notes.assert_called_once_with()
+
+
+def test_bundled_demo_session(tmp_path, monkeypatch):
+    repo = Path(__file__).resolve().parents[1]
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("LIFELENS_DATA_DIR", str(tmp_path / "data"))
+    app = AppTest.from_file(str(repo / "src/lifelens/app.py")).run()
+
+    def click(label):
+        next(button for button in app.button if button.label == label).click().run()
+        assert not app.exception
+
+    assert app.text_input(key="input_path").value == "samples/demo_session"
+    app.text_input(key="input_path").set_value("input").run()
+    click("🎯 데모 샘플 폴더 적용")
+    assert app.text_input(key="input_path").value == "samples/demo_session"
+    click("폴더 수집 실행")
+    report = app.session_state["ingest_report"]
+    assert (report.photos_selected, report.transcript_paragraphs, report.pdf_pages,
+            report.web_documents, report.errors, report.vl_calls) == (2, 5, 3, 1, 0, 0)
+    assert all(link.paragraph_id for link in report.links)
+    store = app.session_state["pipeline"].wiki_store
+
+    click("발표에서는 AI가 소비자의 선택을 어떻게 바꾼다고 설명했나요?")
+    choice = app.session_state["qa_result"]
+    assert all(fact in choice.answer for fact in ("20개", "수천 개", "5개", "0개"))
+    assert any(ref.source["kind"] == "transcript" for ref in choice.citations)
+    click("해커톤에서 자유주제는 언제까지 마감이고, 제출물과 제출 절차는 무엇인가요?")
+    submission = app.session_state["qa_result"]
+    assert all(fact in submission.answer for fact in ("17:40", "팀 대표", "구글 폼", "1회", "GitHub", "3분 이하 YouTube"))
+    assert {2, 3} <= {ref.source["page_number"] for ref in submission.citations if ref.source["kind"] == "pdf"}
+    for result in (choice, submission):
+        assert not result.abstained
+        assert all(store.resolve_citation(ref.citation_key) == ref.source for ref in result.citations)
+
+    for question in ("Session 04 발표에서 강조된 핵심 변화 사례나 키워드는 무엇인가요?",
+                     "Session 04에서 발표된 내년 분기 매출 목표 수치는 얼마인가요?"):
+        app.chat_input[0].set_value(question).run()
+        result = app.session_state["qa_result"]
+        assert result.abstained and not result.citations
+
+    next(box for box in app.selectbox if box.label == "초안 세션").select("demo-session-04").run()
+    for kind, label in (("linkedin", "링크드인 행사 후기 초안"), ("business_report", "회사 출장보고서·회의록 초안")):
+        click(label)
+        draft = app.session_state["draft_result"]
+        assert draft.kind == kind and draft.markdown and draft.citations and draft.recommended_slides
+    for section in ("1. 요약", "2. 행사 정보", "3. 세션별 요약", "4. 결론 및 인사이트"):
+        assert f"## {section}" in draft.markdown

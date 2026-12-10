@@ -280,7 +280,9 @@ def _local_excerpts(query, evidence, store):
         answer, refs = _submission_excerpts(evidence, store)
         if refs:
             return answer, refs
-    groups = _query_groups(query)
+    # 일정표의 세션 번호만으로 발표 내용에 관한 답을 뒷받침할 수 없다.
+    subject = re.sub(r"\b(?:session|세션)\s*\d+(?:에서|의)?", "", query, flags=re.I)
+    groups = _query_groups(subject) or _query_groups(query)
     excerpts, refs = [], []
     numeric = bool(re.search(r"얼마|수치|몇\s*(원|개|명)", query))
     topic = _terms(query) - {"분기", "내년", "목표", "수치"}
