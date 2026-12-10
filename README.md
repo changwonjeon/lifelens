@@ -4,19 +4,20 @@ LifeLens는 세미나와 회의에서 찍은 슬라이드 사진, 녹취(Tiro), 
 
 > **시작 동기**: Mac mini의 개인 에이전트(Hermes Agent)에 Tiro MCP를 연결해 녹취를 LLM-Wiki로 정리하던 중, 스마트 안경 사진과 발표자료 PDF를 매번 수작업으로 끼워 넣어야 하는 병목을 해결하기 위해 만들었습니다. 오늘 해커톤 MVP는 로컬 폴더 수집과 `.env` 기반 읽기 전용 Tiro MCP 연동을 지원하는 단독 앱으로 검증했으며, UI와 분리된 파이프라인을 향후 개인 에이전트용 MCP 서버(`lifelens-mcp`)와 iCloud/Apple Photos 자동 수집으로 확장할 수 있도록 설계했습니다.
 
-## 심사위원 빠른 시연 (API 키 없이 1분 체험)
+## 심사위원 빠른 시연 (1분 실행 가이드)
 
-공개 저장소에 [심사용 세션 자료](samples/demo_session/)가 포함되어 있습니다. Python 3.12, uv와 Poppler(`pdfinfo`, `pdftotext`, `pdftoppm`)를 준비하고 저장소 루트에서 실행하세요.
+공개 저장소에 [심사용 세션 자료](samples/demo_session/)(Session 04 14문단 전사 JSON · 슬라이드/시간표 사진 4장 · 안내 PDF 3쪽 · 공식 웹 스냅샷)가 포함되어 있습니다. Python 3.12, `uv`, Poppler(`pdfinfo`, `pdftotext`, `pdftoppm`)를 준비하고 아래 순서로 실행하세요.
 
 ```sh
 uv sync --locked
-PYTHONPATH=src uv run --locked streamlit run src/lifelens/app.py
+cp .env.example .env   # QWEN_API_KEY, QWEN_BASE_URL, QWEN_MODEL=qwen3.8-flash, QWEN_VL_MODEL=qwen3.8-flash, QWEN_EMBEDDING_MODEL=qwen3.7-text-embedding 입력
+PYTHONPATH=src uv run --locked --env-file .env streamlit run src/lifelens/app.py
 ```
 
-1. API 키 없이 실행하면 입력 폴더에 `samples/demo_session`이 자동으로 채워집니다. 다른 경로를 입력했다면 **🎯 데모 샘플 폴더 적용** 버튼으로 돌아오세요.
-2. 탭 1에서 **🚀 세션 자료 모으기 & AI 색인 실행**을 누르면 정제된 현장 슬라이드·시간표 사진 4장, 전사, PDF 3쪽, 행사 웹 스냅샷이 수집되고 행사 일정·세션 요약 카드가 바로 표시됩니다.
-3. 탭 2(**💬 AI 질의 · 인용 채팅**)에서 5종 예시 질문(소비자 선택 · 해커톤 마감/제출물 · 이정민 대표 세션 · Qwen 컨퍼런스/AutoRAG · 무근거 유보)을 클릭해 모바일 불릿 답변과 인라인 슬라이드/PDF·발화 원문을 대조하세요.
-4. 탭 3(**✍️ 후기 · 출장보고서**)에서 **링크드인 행사 후기 초안**과 **4단 불릿 출장보고서 초안**을 원클릭 생성할 수 있습니다. (전체 오프라인 자동화 테스트: `PYTHONPATH=src uv run --locked pytest -q` → **78 passed**)
+1. **Tiro MCP 키(`TIRO_MCP_*`) 없이도 바로 시연 가능**: 저장소에 포함된 `samples/demo_session`의 14문단 전사 JSON과 현장 사진·PDF·웹 스냅샷으로 전체 기능을 즉시 테스트할 수 있습니다. (입력 폴더에 `samples/demo_session`이 기본 설정되며, 사이드바 **🎯 데모 샘플 폴더 적용**으로 언제든 복원할 수 있습니다.)
+2. 탭 1에서 **🚀 세션 자료 모으기 & AI 색인 실행**을 누르면 정제된 현장 슬라이드·시간표 사진 4장, 14문단 전사, PDF 3쪽, 행사 웹 스냅샷이 수집되고 행사 일정·세션 요약 카드와 AutoRAG/QWEN 진행 로그가 바로 표시됩니다.
+3. 탭 2(**💬 AI 질의 · 인용 채팅**)에서 5종 예시 질문(소비자 선택 압축 · 해커톤 마감/제출물 · 이정민 대표 세션 · Qwen 컨퍼런스/AutoRAG · 무근거 유보)을 클릭해 모바일 불릿 답변과 인라인 슬라이드/PDF·발화 원문을 대조하세요.
+4. 탭 3(**✍️ 후기 · 출장보고서**)에서 **링크드인 행사 후기 초안**과 **4단 불릿 출장보고서 초안**을 원클릭 생성할 수 있습니다. *(참고: Qwen API 키가 없는 환경에서는 `--env-file .env`를 생략해 로컬 발췌 모드로 기본 동작과 `PYTHONPATH=src uv run --locked pytest -q` 78개 오프라인 테스트를 확인할 수 있습니다.)*
 
 ## 🗺️ 전체 시스템 구성도
 
