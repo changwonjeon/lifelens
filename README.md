@@ -1,6 +1,19 @@
 # LifeLens
 
-LifeLens는 세미나에서 본 슬라이드와 들은 발언을 다시 찾기 위한 개인 기록 서비스입니다. 사진 앱, 녹취 앱, 행사 홈페이지에 흩어진 자료를 세션별로 연결해, 질문에 대한 답과 그 근거를 함께 보여주는 것이 목표입니다.
+LifeLens는 세미나와 회의에서 찍은 슬라이드 사진, 녹취(Tiro), 발표자료 PDF, 공식 웹 자료를 하나의 개인 위키(OKF v0.3)로 연결해 **원본 슬라이드·발화 문단 인용 대조**와 **링크드인 후기·출장보고서 초안 생성**까지 자동화하는 개인 지식 에이전트입니다.
+
+> **시작 동기**: Mac mini의 개인 에이전트(Hermes Agent)에 Tiro MCP를 연결해 녹취를 LLM-Wiki로 정리하던 중, 스마트 안경 사진과 발표자료 PDF를 매번 수작업으로 끼워 넣어야 하는 병목을 해결하기 위해 만들었습니다. 오늘 해커톤 MVP는 로컬 폴더 수집과 `.env` 기반 읽기 전용 Tiro MCP 연동을 지원하는 단독 앱으로 검증했으며, UI와 분리된 파이프라인을 향후 개인 에이전트용 MCP 서버(`lifelens-mcp`)와 iCloud/Apple Photos 자동 수집으로 확장할 수 있도록 설계했습니다.
+
+## 사용 모델 및 에이전트 구성
+
+| 구성 요소 | 모델 / 버전 | 용도 |
+|---|---|---|
+| **텍스트·추론** | `deepseek-v4.1-flash` (Alibaba Cloud MaaS OpenAI 호환) | AutoRAG Agent 검색 추론, 근거 기반 인용 답변, 링크드인 후기·출장보고서 초안 생성 |
+| **멀티모달 OCR** | `qwen3.8-flash` | 스마트 안경 슬라이드 이미지 판독·요약 (EXIF 시간창 필터 + SHA-256 디스크 캐시) |
+| **임베딩** | `qwen3.7-text-embedding` | AutoRAG MinSync 밀집 임베딩(1024차원) + BM25 하이브리드 색인 |
+| **검색 에이전트** | AutoRAG Agent (`@autorag/librarian 2.17.2`, MinSync `0.7.10`) | 런타임 OKF 위키 색인(`refresh`) 및 읽기 전용 모델 검색(`search --mode local --permission-mode readonly --json`) |
+| **PDF 로컬 OCR** | Poppler + macOS Vision (`VNRecognizeTextRequest`) | 이미지형 발표자료 PDF 페이지별 무료 온디바이스 OCR 및 페이지 이미지 인용 |
+| **녹취 연동** | `tiro_client.py` (`.env` 기반 읽기 전용 MCP) | `list_notes` / `get_note` / `get_note_transcript` 직접 불러오기 (+ 로컬 JSON 폴백) |
 
 ## 첫 데모 시나리오
 

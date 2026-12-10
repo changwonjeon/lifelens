@@ -25,14 +25,15 @@ flowchart LR
 
 | 파일 | 책임 |
 |---|---|
-| `config.py` | 선택 폴더, 데이터 루트, Qwen 설정, 전송 승인 범위와 기능별 준비 상태를 읽는다. |
-| `models.py` | 원본·문단·관찰·근거 묶음·검색 결과의 타입과 유효성 규칙을 정의한다. |
-| `ingest.py` | 파일 해시, EXIF, 영상 프레임, Tiro export, urllib 웹 수집을 정규화한다. |
-| `qwen_client.py` | OpenAI 호환 클라이언트로 이미지 관찰과 인용 답변을 생성하고 결과 스키마를 검사한다. |
-| `wiki_store.py` | 출처 레지스트리와 OKF 페이지를 같은 버전으로 준비·검사·활성화한다. |
-| `autorag_client.py` | 색인 버전, CLI 프로세스 수명, JSON 스트림 파싱을 관리한다. |
-| `pipeline.py` | 시간·주제 정렬, 재수집, 근거 선택, 답변 인용 검증과 원본 조회를 조정한다. |
-| `app.py` | 수집, 세션 위키·타임라인, Q&A 탭을 제공한다. 인용 선택은 세션 상태에 보관한다. |
+| `config.py` | 선택 폴더, 데이터 루트, Qwen 모델(`deepseek-v4.1-flash`, `qwen3.8-flash`, `qwen3.7-text-embedding`) 및 Tiro MCP `.env` 설정과 준비 상태를 읽는다(비밀값 마스킹). |
+| `models.py` | 원본·문단·PDF 페이지·관찰·근거 묶음·검색 결과·초안 결과의 타입과 유효성 규칙을 정의한다. |
+| `ingest.py` | JPEG/PNG 해시·EXIF 시간창 선별, 실제/정규화 Tiro JSON, PDF 텍스트·로컬 Vision OCR, urllib/로컬 웹 수집을 정규화한다. |
+| `tiro_client.py` | `.env`(`TIRO_MCP_URL`, `TIRO_MCP_ACCESS_TOKEN`, `TIRO_WORKSPACE_GUID`) 기반 읽기 전용 Streamable HTTP MCP 클라이언트(`list_notes`, `get_note`, `get_note_transcript`). |
+| `qwen_client.py` | OpenAI 호환 클라이언트로 이미지 관찰(디스크 캐시), 임베딩, 인용 답변과 초안을 생성하고 결과 스키마를 검사한다. |
+| `wiki_store.py` | 출처 레지스트리와 OKF v0.3 페이지를 갱신하고 unified Diff, SHA-256 멱등성 및 원본 해시 무결성을 검증한다. |
+| `autorag_client.py` | 색인 버전, MinSync 재사용, `--mode local --permission-mode readonly --json` 파싱을 관리한다(장애 시 로컬 키워드 검색 폴백). |
+| `pipeline.py` | 시간·주제 정렬, 재수집, 근거 선택, 답변 인용 검증, 원본 조회 및 링크드인/출장보고서 초안 생성을 조정한다. |
+| `app.py` | 수집·Tiro MCP·위키 Diff, Q&A·원본 인용 검사, 실전 결과물 초안 3탭을 제공하며 `st.session_state`로 상태를 보존한다. |
 
 ## 수집·정렬 계약
 
