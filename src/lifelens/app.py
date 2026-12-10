@@ -147,9 +147,9 @@ with st.sidebar:
 
 ingest, qa, drafting, pre_event = st.tabs(["📂 자료 수집 · 노트", "💬 AI 질의 · 인용 채팅", "✍️ 후기 · 출장보고서", "🗓️ 행사 준비 (Tiro 1000자)"])
 with ingest:
-    st.header("세션 자료 모으기")
     import_guid = None
-    folder = input_dir if st.button("폴더 수집 실행") else None
+    folder = input_dir if st.button("🚀 세션 자료 모으기 & AI 색인 실행", type="primary", use_container_width=True) else None
+    st.caption("로컬 폴더의 사진·전사·PDF·공식 웹을 한 번에 수집해 개인 위키 정리 및 AutoRAG 색인을 실행합니다.")
     with st.expander("Tiro MCP에서 직접 불러오기"):
         if not config.tiro_mcp_ready():
             st.info("Tiro MCP 연결 전에는 입력 폴더에서 로컬 JSON 노트를 수집할 수 있습니다.")
@@ -182,7 +182,7 @@ with ingest:
                 state.ingest_report = report
                 state.last_ingest_trace = (["Tiro MCP 노트 가져오기 완료"] if import_guid else []) + report.trace
                 state.last_diff = report.wiki_update.diff_text
-                status.update(label="수집·색인 완료", state="complete")
+                status.update(label="수집·색인 완료", state="complete", expanded=False)
             except (OSError, ValueError, TiroMCPError):
                 status.update(label="수집 실패", state="error")
                 st.error("입력 폴더와 데이터 폴더의 접근 권한 및 수집 설정을 확인하세요.")
@@ -192,6 +192,20 @@ with ingest:
                 st.write(clean(line))
     report = state.ingest_report
     if report:
+        st.subheader("📅 수집된 행사 일정 · 세션 요약")
+        if report.schedule_preview:
+            st.markdown("**행사 일정·안내 요약**")
+            for line in report.schedule_preview:
+                st.text("• " + clean(line))
+        st.markdown("**수집된 세션 목록**")
+        if not report.sessions:
+            st.caption("수집된 세션이 없습니다.")
+        for session in report.sessions:
+            with st.container(border=True):
+                st.text(clean(session.title))
+                st.caption(f"슬라이드 {session.slides}장 · 전사 {session.paragraphs}문단 · PDF {session.pdf_pages}쪽")
+                if session.slide_titles:
+                    st.text("주요 슬라이드 · " + clean(" · ".join(session.slide_titles)))
         metrics = [("사진 선별 / 스캔", f"{report.photos_selected} / {report.photos_scanned}"),
                    ("슬라이드 분석 재사용 / 신규", f"{report.vl_cache_hits} / {report.vl_calls}"),
                    ("Tiro 문단", report.transcript_paragraphs), ("PDF 페이지", report.pdf_pages),

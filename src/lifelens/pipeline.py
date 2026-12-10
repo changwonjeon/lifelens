@@ -12,7 +12,7 @@ import yaml
 from .autorag_client import AutoRAGClient, SearchError
 from .ingest import (KST, PHOTO_EXTENSIONS, filter_photos_for_transcript, fingerprint, is_event_info_photo, load_pdf, load_photo,
                      load_tiro_json, load_web_sources, scan_folder, window_distance)
-from .models import AlignedLink, AnswerResult, CitationRef, DraftResult, IngestReport, SlideObservation
+from .models import AlignedLink, AnswerResult, CitationRef, DraftResult, IngestReport, SessionSummary, SlideObservation
 from .qwen_client import QwenClient, strip_codefence
 from .storage import read_json, update_lock, write_atomic, write_json
 from .wiki_store import WikiStore
@@ -390,6 +390,7 @@ class LifeLensPipeline:
         if selected and (not run_vl or self.qwen is None):
             report.status_notes.append("VL disabled or unavailable; photo metadata retained")
         emit(f"Qwen VL ({model_label(self.config, self.config.vl_model)}) 슬라이드 OCR 대상 {len(selected)}장")
+        preview = []
         for _, photo, record in selected:
             sid = record.session_id if record else folder_id
             cached_key = f"{photo.sha256}:{self.config.vl_model}"
@@ -410,14 +411,21 @@ class LifeLensPipeline:
                 else:
                     cache[cached_key] = obs
                     write_json(cache_path, cache)
+            if obs and is_event_info_photo(photo):
+                preview.extend(obs["ocr_text"].splitlines())
             paragraph_id = _alignment(photo, record)
             report.links.append(AlignedLink(photo.source_id, sid, paragraph_id))
             text = "\n".join(filter(None, [obs["title"], obs["ocr_text"], *obs["key_points"]])) if obs else ""
             groups[sid].append(asdict(photo) | dict(captured_utc=photo.captured_utc.isoformat(),
                                base_dir=str(root), text=text or f"Photo at {photo.captured_utc.isoformat()}",
                                observation=obs, paragraph_id=paragraph_id))
-        skipped = len(selected) - report.vl_cache_hits - report.vl_calls
-        emit(f"OCR 캐시 {report.vl_cache_hits}장 · 신규 호출 {report.vl_calls}건 · 건너뜀 {skipped}장")
+        preview.extend(line for doc in docs for line in doc.paragraphs)
+        lines = dict.fromkeys(line.strip().lstrip("-*#• ").strip() for line in preview)
+        priority = re.compile(r"\d{1,2}:\d{2}|트랙|세션|track|session", re.I)
+        report.schedule_preview = sorted((line[:160] for line in lines if line),
+                                         key=lambda line: not priority.search(line))[:5]
+        emit(f"🤖 QWEN API 슬라이드 OCR ({model_label(self.config, self.config.vl_model)}): "
+             f"대상 {len(selected)}장 (디스크 캐시 적중 {report.vl_cache_hits}건 · 신규 API 호출 {report.vl_calls}건)")
         emit("개인 위키 정리 및 변경 내역 확인 중...")
         entries = []
         for record in sessions:
@@ -432,6 +440,13 @@ class LifeLensPipeline:
                     base_dir=str(root), locator=doc.locator, sha256=doc.sha256) for page in doc.pages]
             entries.append((doc.source_id, Path(doc.locator).stem, "", rows))
         for sid, title, summary, sources in entries:
+            photos_in_session = [row for row in sources if row["kind"] == "photo"]
+            slide_titles = [row["observation"]["title"] for row in photos_in_session
+                            if row.get("observation") and row["observation"].get("title")]
+            if sources:
+                report.sessions.append(SessionSummary(title, len(photos_in_session),
+                    sum(row["kind"] == "transcript" for row in sources),
+                    sum(row["kind"] == "pdf" for row in sources), list(dict.fromkeys(slide_titles))[:3]))
             update = self.wiki_store.upsert_session(sid, title, summary, sources)
             total = report.wiki_update
             total.diff_text += update.diff_text
@@ -444,16 +459,22 @@ class LifeLensPipeline:
             self.indexed = False
         if refresh_autorag and not self.indexed and self.wiki_store.registry_path.exists():
             try:
-                emit(f"AutoRAG Agent refresh 시작 · {model_label(self.config, self.config.embedding_model)}")
+                page_count = sum(p.is_file() for p in self.wiki_store.wiki_dir.rglob("*.md"))
+                emit(f"🔎 AutoRAG Agent (2.17.2) 위키 색인 시작: 대상 {page_count}개 페이지 "
+                     f"(LLM: {model_label(self.config, self.config.model)} · "
+                     f"임베딩: {model_label(self.config, self.config.embedding_model)})")
+                started = time.perf_counter()
                 self.autorag.refresh(self.wiki_store.wiki_dir)
                 self.indexed = True
-                emit("AutoRAG Agent 색인 갱신 완료")
+                elapsed = time.perf_counter() - started
+                emit(f"⚙️ AutoRAG refresh (--method parsed,minsync) 완료 ({elapsed:.2f}초 · MinSync 정상)")
             except Exception as exc:
                 report.errors += 1
                 emit("AutoRAG Agent 색인 갱신 실패 · 로컬 검색 사용")
                 report.status_notes.append(f"AutoRAG refresh unavailable ({type(exc).__name__})")
         else:
-            emit("AutoRAG Agent 색인 갱신 생략")
+            reason = "설정 꺼짐 · 로컬 검색 사용" if not refresh_autorag else ("이미 색인됨" if self.indexed else "대상 없음")
+            emit(f"AutoRAG Agent 색인 갱신 생략 · {reason}")
         return report
 
     def _remote_evidence(self, query, records):

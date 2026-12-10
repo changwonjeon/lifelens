@@ -52,7 +52,7 @@ def test_offline_user_flow(tmp_path, monkeypatch):
         assert app.session_state["question"] == question
     photo(root, 2, -100)
     app.slider(key="time_margin_minutes").set_value(120)
-    click("폴더 수집 실행")
+    click("🚀 세션 자료 모으기 & AI 색인 실행")
     report = app.session_state["ingest_report"]
     assert (report.photos_selected, report.transcript_paragraphs, report.pdf_pages,
             report.web_documents, report.errors) == (2, 2, 1, 1, 0)
@@ -78,7 +78,7 @@ def test_offline_user_flow(tmp_path, monkeypatch):
         draft = app.session_state["draft_result"]
         assert draft.kind == kind and draft.recommended_slides and draft.citations
         assert draft.markdown and app.session_state["qa_result"] == result
-    click("폴더 수집 실행")
+    click("🚀 세션 자료 모으기 & AI 색인 실행")
     assert app.session_state["last_diff"] == ""
     click("Session 04에서 발표된 내년 분기 매출 목표 수치는 얼마인가요?")
     assert app.session_state["qa_result"].abstained
@@ -142,10 +142,13 @@ def test_bundled_demo_session(tmp_path, monkeypatch):
     app.text_input(key="input_path").set_value("input").run()
     click("🎯 데모 샘플 폴더 적용")
     assert app.text_input(key="input_path").value == "samples/demo_session"
-    click("폴더 수집 실행")
+    click("🚀 세션 자료 모으기 & AI 색인 실행")
     report = app.session_state["ingest_report"]
     assert (report.photos_selected, report.transcript_paragraphs, report.pdf_pages,
             report.web_documents, report.errors, report.vl_calls) == (3, 5, 3, 1, 0, 0)
+    assert any("📅 수집된 행사 일정 · 세션 요약" == h.value for h in app.tabs[0].subheader)
+    assert any("10:20" in t.value for t in app.tabs[0].text)
+    assert any("슬라이드 3장 · 전사 5문단 · PDF 0쪽" == c.value for c in app.tabs[0].caption)
     assert all(link.paragraph_id for link in report.links[1:])
     store = app.session_state["pipeline"].wiki_store
 

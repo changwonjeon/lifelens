@@ -68,6 +68,15 @@ class WikiUpdateReport:
 
 
 @dataclass
+class SessionSummary:
+    title: str
+    slides: int
+    paragraphs: int
+    pdf_pages: int
+    slide_titles: list[str]
+
+
+@dataclass
 class IngestReport:
     wiki_update: WikiUpdateReport = field(default_factory=WikiUpdateReport)
     photos_scanned: int = 0
@@ -79,6 +88,8 @@ class IngestReport:
     unsupported_count: int = 0
     vl_cache_hits: int = 0
     vl_calls: int = 0
+    schedule_preview: list[str] = field(default_factory=list)
+    sessions: list[SessionSummary] = field(default_factory=list)
     links: list[AlignedLink] = field(default_factory=list)
     status_notes: list[str] = field(default_factory=list)
     trace: list[str] = field(default_factory=list)

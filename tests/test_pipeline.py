@@ -204,8 +204,9 @@ def test_progress_and_grounded_history(setup):
     pipe = LifeLensPipeline(config, qwen, rag)
     seen = []
     report = pipe.ingest_folder(root, progress_cb=seen.append)
-    assert seen == report.trace and "색인 갱신 완료" in seen[-1]
-    assert any("test-vl" in line for line in seen)
+    assert seen == report.trace and "MinSync 정상" in seen[-1]
+    assert any("QWEN API 슬라이드 OCR (test-vl)" in line and "신규 API 호출" in line for line in seen)
+    assert any("AutoRAG Agent (2.17.2)" in line and "임베딩:" in line for line in seen)
     qwen.chat_text = Mock(wraps=qwen.chat_text)
     history = [dict(role="user", content=f"Earlier {i}") for i in range(6)]
     rag.search.return_value = SearchResult("", [{"source": "sessions/session-04.md"}])
