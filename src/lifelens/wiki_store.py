@@ -59,7 +59,8 @@ class WikiStore:
         path = self.wiki_dir / page
         registry = self.records()
         previous = path.read_text(encoding="utf-8") if path.exists() else ""
-        old_meta = yaml.safe_load(previous.split("---\n", 2)[1]) if previous else {}
+        frontmatter = re.match(r"^---\n(.*?)\n---\n", previous, re.S) if previous else None
+        old_meta = yaml.safe_load(frontmatter.group(1)) if frontmatter else {}
         additions = duplicates = 0
         changed = False
         for source in sources:

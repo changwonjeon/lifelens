@@ -399,3 +399,18 @@ def test_pdf_without_vision_and_duplicate_inputs(tmp_path, monkeypatch):
     empty = next(r for r in rows.values() if r["page_number"] == 1)
     assert empty["text"] == "" and empty["locator"] == first.name
     assert pipe.ingest_folder(folder, allow_web=False, refresh_autorag=False).wiki_update.diff_text == ""
+
+
+def test_frontmatter_summary_with_horizontal_rule(tmp_path):
+    from lifelens.ingest import file_hash
+    from lifelens.wiki_store import WikiStore
+
+    raw = tmp_path / "t.json"
+    raw.write_text("{}", encoding="utf-8")
+    store = WikiStore(tmp_path / "data")
+    summary = "Line one\n---\nLine two"
+    src = [dict(source_id="para-1", kind="transcript", locator="t.json", base_dir=str(tmp_path),
+                sha256=file_hash(raw), uuid="u1", text="Hello", start_utc="", end_utc="")]
+    first = store.upsert_session("session-hr", "Title", summary, src)
+    second = store.upsert_session("session-hr", "Title", summary, src)
+    assert first.pages_updated == 1 and second.pages_updated == 0 and second.skipped_duplicates == 1
