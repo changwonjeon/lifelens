@@ -95,16 +95,25 @@ class AutoRAGClient:
                    AUTORAG_HOME=str(self.root / "home"),
                    AUTORAG_WORKSPACE=str(self.root / "workspace"),
                    AUTORAG_AUTH_MODE="environment", QWEN_API_KEY=self.config.api_key)
+        if not shutil.which("minsync", path=env["PATH"]):
+            raise AutoRAGError("Install MinSync on PATH before refreshing or searching")
         process = subprocess.Popen([binary, *args, "--search-paths", self.wiki],
                                    cwd=self.root, env=env, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, start_new_session=True)
+                                   stdin=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                   start_new_session=True)
         try:
-            stdout, _ = process.communicate(timeout=timeout)
+            stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.communicate()
-            raise AutoRAGError("AutoRAG deadline exceeded") from None
-        return stdout, process.returncode
+            raise AutoRAGError(f"AutoRAG {args[0]} exceeded {timeout}s") from None
+        if process.returncode:
+            # 원문에는 엔드포인트, 인증정보 또는 검색 자료가 포함될 수 있다.
+            labels = ("auth_missing", "provider_unreachable", "model_resolution", "timeout",
+                      "ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "ConfigError", "Unauthorized")
+            detail = next((label for label in labels if label.encode() in stderr), "CLI failure")
+            raise AutoRAGError(f"AutoRAG {args[0]} exited with status {process.returncode} ({detail})")
+        return stdout
 
     def refresh(self, wiki_dir):
         self.ready = False
@@ -126,23 +135,24 @@ class AutoRAGClient:
 
         model = dict(provider="lifelens", id=self.config.model, api="openai-completions",
                      baseUrl=self.config.base_url, apiKeyEnv="QWEN_API_KEY")
-        embedder = dict(id="openai:" + self.config.embedding_model, baseUrl=self.config.base_url,
-                        apiKeyEnv="QWEN_API_KEY", batchSize=8, timeoutMs=15000)
+        embedder = dict(id="openai:" + self.config.embedding_model,
+                        baseUrl=self.config.base_url.rstrip("/").removesuffix("/v1"),
+                        apiKeyEnv="QWEN_API_KEY", batchSize=8, maxRetries=1, timeoutMs=15000)
+        minsync = {"embedder": embedder, "sparse": {"id": "none"}, "autoInstall": False}
         settings = dict(model=model, jev={"backend": "sllm", "sllm": {"model": model}},
-                        queryDecomposition=False, minSync={"embedder": embedder},
+                        queryDecomposition=False, minSync=minsync,
                         webSearch={"enabled": False}, lightfind=False)
         home = self.root / "home"
         home.mkdir(exist_ok=True)
         (home / "config.json").write_text(json.dumps(settings), encoding="utf-8")
-        data, status = self._run(["refresh", "--method", "parsed,minsync", "--json"], timeout=180)
-        if status:
-            raise AutoRAGError(f"AutoRAG refresh exited with status {status}")
+        data = self._run(["refresh", "--method", "parsed,minsync", "--json", "--debug"], timeout=45)
         try:
             report = json.loads(data)
         except (ValueError, UnicodeError):
             raise AutoRAGError("Invalid refresh report") from None
-        if (not isinstance(report, dict) or report.get("ok") is not True
-                or (report.get("minsync") or {}).get("ok") is not True):
+        sync = report.get("minsync") if isinstance(report, dict) else None
+        if (not isinstance(sync, dict) or report.get("ok") is not True
+                or sync.get("ok") is not True or sync.get("filesSkippedCount", 0)):
             raise AutoRAGError("MinSync did not confirm a successful refresh")
         self.ready = True
 
@@ -150,8 +160,9 @@ class AutoRAGClient:
         if not self.ready:
             return SearchError("Wiki index is unavailable")
         try:
-            data, status = self._run(["search", query, "--permission-mode", "readonly", "--json"],
-                                     timeout=45)
+            data = self._run(["search", query, "--mode", "local", "--fast-thinking", "off",
+                              "--final-thinking", "off", "--permission-mode", "readonly", "--json"],
+                             timeout=75)
         except AutoRAGError as exc:
             return SearchError(str(exc))
-        return parse_search([data], status)
+        return parse_search([data], 0)

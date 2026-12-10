@@ -67,7 +67,7 @@ def test_retry_budget(status, expected, calls, monkeypatch):
 
 
 def test_refresh_scope_and_status(tmp_path, monkeypatch):
-    agent = AutoRAGClient(LifeLensConfig(api_key="fixture-secret", base_url="https://fixture.invalid",
+    agent = AutoRAGClient(LifeLensConfig(api_key="fixture-secret", base_url="https://fixture.invalid/v1/",
                                          model="chat", embedding_model="vector"))
     (tmp_path / "page.md").write_text("public fixture")
     (tmp_path / "registry.json").write_text("{}")
@@ -75,9 +75,13 @@ def test_refresh_scope_and_status(tmp_path, monkeypatch):
         def incomplete(args, timeout):
             settings = (agent.root / "home/config.json").read_text()
             assert "fixture-secret" not in settings
-            assert json.loads(settings)["model"]["apiKeyEnv"] == "QWEN_API_KEY"
+            config = json.loads(settings)
+            assert config["model"]["apiKeyEnv"] == "QWEN_API_KEY"
+            assert config["minSync"]["embedder"]["baseUrl"] == "https://fixture.invalid"
+            assert config["minSync"]["sparse"]["id"] == "none"
+            assert config["minSync"]["autoInstall"] is False
             assert [p.name for p in agent.wiki.iterdir()] == ["page.md"]
-            return b'{"ok":false,"minsync":{"ok":false}}', 0
+            return b'{"ok":false,"minsync":{"ok":false}}'
 
         monkeypatch.setattr(agent, "_run", incomplete)
         with pytest.raises(AutoRAGError, match="MinSync"):

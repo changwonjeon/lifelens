@@ -25,6 +25,8 @@ uv run --locked python -c "import streamlit, openai, yaml, PIL; print('LIFELENS_
 
 `LIFELENS_ENV_OK`가 출력되면 개발환경이 준비됐습니다. 이 검증은 API 키 없이 실행할 수 있습니다. Qwen 연결을 준비할 때는 `cp .env.example .env`로 로컬 설정 파일을 만들고 발급받은 키, API 주소와 모델 이름을 입력하세요.
 
+Agent 검색에는 Node.js 24 이상과 AutoRAG CLI, PATH에 설치한 MinSync가 필요합니다. 검증한 조합은 AutoRAG 2.17.2와 MinSync 0.7.10입니다. MinSync를 한 번 설치하면 각 임시 위키가 같은 실행 파일을 사용합니다.
+
 ## 설계 문서
 
 - [제품 요구사항](docs/PRD.md)에서 Session 04 시연 흐름과 인수 기준을 확인할 수 있습니다.
