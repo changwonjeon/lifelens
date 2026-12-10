@@ -24,3 +24,9 @@ uv run --locked python -c "import streamlit, openai, yaml, PIL; print('LIFELENS_
 ```
 
 `LIFELENS_ENV_OK`가 출력되면 개발환경이 준비됐습니다. 이 검증은 API 키 없이 실행할 수 있습니다. Qwen 연결을 준비할 때는 `cp .env.example .env`로 로컬 설정 파일을 만들고 발급받은 키, API 주소와 모델 이름을 입력하세요.
+
+## 설계 문서
+
+- [제품 요구사항](docs/PRD.md)에서 Session 04 시연 흐름과 인수 기준을 확인할 수 있습니다.
+- [기술 요구사항](docs/TRD.md)은 수집·정렬·검색과 원본 인용의 데이터 계약을 설명합니다.
+- [구현 계획서](docs/IMPLEMENTATION_PLAN.md)는 단계별 대상 파일, 검증 명령과 동결·제출 일정을 정리합니다.
