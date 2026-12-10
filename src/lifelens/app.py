@@ -1,0 +1,199 @@
+# 세션별 수집 결과와 원본 인용, 실전 초안을 보존하는 Streamlit 화면이다.
+import os
+import re
+from dataclasses import replace
+from pathlib import Path
+
+import streamlit as st
+from PIL import Image
+
+from lifelens.config import LifeLensConfig
+from lifelens.ingest import safe_path
+from lifelens.pipeline import LifeLensPipeline
+
+st.set_page_config(page_title="LifeLens", layout="wide")
+st.title("LifeLens")
+state = st.session_state
+for name in ("ingest_report", "qa_result", "selected_citation_key", "draft_result", "last_diff"):
+    state.setdefault(name, None)
+
+base = LifeLensConfig.from_env()
+
+
+def clean(value):
+    text = str(value)
+    for secret in (base.api_key, base.base_url):
+        if secret:
+            text = text.replace(secret, "[비공개]")
+    return re.sub(r"/Users/[^/\s]+(?:/[^\s)`]+)?", "[로컬 경로]", text)
+
+
+def compact(path):
+    return os.path.relpath(Path(path).expanduser()) if Path(path).is_absolute() else str(path)
+
+
+def normalize_path(key):
+    state[key] = compact(state[key])
+
+
+def show_image(row, width="content"):
+    try:
+        if row["kind"] == "pdf":
+            root = data_dir.absolute() / "cache/pdf_pages" / row["sha256"]
+            path = safe_path(Path(row["page_image_path"]), root)
+            caption = f"PDF {row['page_number']}쪽"
+        else:
+            root = Path(row["base_dir"])
+            path = safe_path(root / row["locator"], root)
+            caption = f"{path.name} · {row['captured_utc']}"
+        with Image.open(path) as img:
+            st.image(img.copy(), caption=clean(caption), width=width)
+    except (OSError, ValueError):
+        st.info("원본 이미지를 열 수 없습니다.")
+
+
+with st.sidebar:
+    st.header("수집 설정")
+    input_dir = Path(st.text_input("입력 폴더", compact(base.input_dir), key="input_path",
+                          on_change=normalize_path, args=("input_path",))).expanduser()
+    data_dir = Path(st.text_input("데이터 폴더", compact(base.data_dir), key="data_path",
+                         on_change=normalize_path, args=("data_path",))).expanduser()
+    limit = st.number_input("최대 VL 이미지", 0, 100, 5)
+    allow_web = st.checkbox("allow_web", False)
+    run_vl = st.checkbox("run_vl", base.vision_ready())
+    use_rag = st.checkbox("use_autorag", base.embedding_ready() and base.text_ready())
+    config = replace(base, data_dir=data_dir)
+    if state.get("pipeline_config") != config:
+        state.pipeline = LifeLensPipeline(config)
+        state.pipeline_config = config
+        for name in ("ingest_report", "qa_result", "selected_citation_key", "draft_result", "last_diff"):
+            state[name] = None
+    pipe = state.pipeline
+    store = pipe.wiki_store
+    for label, ready in ((base.model or "deepseek-v4.1-flash", base.text_ready()),
+                         (base.vl_model or "qwen3.8-flash", base.vision_ready()),
+                         (base.embedding_model or "qwen3.7-text-embedding", base.embedding_ready())):
+        st.badge(clean(label) + (" · 설정됨" if ready else " · 미설정"))
+    st.badge("AutoRAG Agent · " + ("색인됨" if pipe.indexed else "색인 대기" if use_rag else "비활성"))
+
+ingest, qa, drafting = st.tabs(["수집 & 위키 Diff", "질의 & 원본 인용 (Q&A)", "실전 결과물 초안"])
+with ingest:
+    if st.button("폴더 수집 실행"):
+        try:
+            report = pipe.ingest_folder(input_dir, allow_web=allow_web, run_vl=run_vl,
+                                        max_vl_images=limit, refresh_autorag=use_rag)
+            state.ingest_report = report
+            state.last_diff = report.wiki_update.diff_text
+        except (OSError, ValueError):
+            st.error("입력 폴더와 데이터 폴더의 경로 및 접근 권한을 확인하세요.")
+    report = state.ingest_report
+    if report:
+        metrics = [("사진 선별 / 스캔", f"{report.photos_selected} / {report.photos_scanned}"),
+                   ("VL 캐시 / 신규 호출", f"{report.vl_cache_hits} / {report.vl_calls}"),
+                   ("Tiro 문단", report.transcript_paragraphs), ("PDF 페이지", report.pdf_pages),
+                   ("웹 문서", report.web_documents), ("중복 건너뜀", report.wiki_update.skipped_duplicates),
+                   ("오류", report.errors)]
+        for index, (label, value) in enumerate(metrics):
+            if index % 4 == 0:
+                columns = st.columns(4)
+            columns[index % 4].metric(label, value)
+        for note in report.status_notes:
+            st.caption(clean(note))
+    rows = store.records()
+    sessions = sorted({Path(key.split("#")[0]).stem for key in rows})
+    titles = {sid: next((r["locator"] for k, r in rows.items() if
+              k.startswith(f"sessions/{sid}.md#") and r["kind"] == "pdf"), sid) for sid in sessions}
+    if sessions:
+        sid = st.selectbox("위키 세션", sessions, format_func=lambda s: clean(titles[s]))
+        prefix = f"sessions/{sid}.md"
+        with st.expander("OKF v0.3 세션 Markdown"):
+            st.code(clean((store.wiki_dir / prefix).read_text()), language="markdown")
+        timeline = []
+        for key, row in rows.items():
+            if key.startswith(prefix + "#") and row["kind"] == "photo":
+                para = rows.get(prefix + "#" + str(row.get("paragraph_id")), {})
+                timeline.append({"사진": clean(row["locator"]), "촬영 UTC": row["captured_utc"],
+                                 "Tiro 문단": para.get("uuid", "미정렬"), "시작 KST": para.get("start_kst")})
+        if timeline:
+            st.table(timeline)
+    if state.last_diff is not None:
+        st.subheader("위키 변경 Diff")
+        if state.last_diff:
+            st.code(clean(state.last_diff), language="diff")
+        else:
+            st.success("변경 없음 (멱등성 확인: 추가 0건)")
+
+with qa:
+    presets = ["발표에서는 AI가 소비자의 선택을 어떻게 바꾼다고 설명했나요?",
+               "해커톤에서 자유주제는 언제까지 마감이고, 제출물과 제출 절차는 무엇인가요?",
+               "Session 04에서 발표된 내년 분기 매출 목표 수치는 얼마인가요?"]
+    submitted = None
+    for question in presets:
+        if st.button(question):
+            state.question = question
+            submitted = question
+    query = st.text_input("질문", key="question")
+    if st.button("질문하기"):
+        submitted = query
+    if submitted:
+        state.qa_result = pipe.ask(submitted, use_autorag=use_rag)
+        state.selected_citation_key = None
+    result = state.qa_result
+    if result:
+        st.badge("AutoRAG Agent" if result.search_mode == "autorag" else "Local Fallback")
+        st.caption(f"{result.latency_sec:.2f}초")
+        if result.abstained:
+            st.warning("근거 부족으로 답변을 유보했습니다.")
+        st.markdown(clean(result.answer))
+        for ref in result.citations:
+            if st.button(ref.citation_key, key="cite-" + ref.citation_key):
+                state.selected_citation_key = ref.citation_key
+        key = state.selected_citation_key
+        if key:
+            row = store.resolve_citation(key)
+            if not row:
+                st.warning("원본 무결성 확인 실패")
+            else:
+                prefix = key.split("#")[0] + "#"
+                related = None
+                if row["kind"] == "transcript":
+                    related = next((k for k, r in rows.items() if k.startswith(prefix)
+                                    and r.get("paragraph_id") == row["source_id"]), None)
+                elif row.get("paragraph_id"):
+                    related = prefix + row["paragraph_id"]
+                aligned = store.resolve_citation(related) if related else None
+                left, right = st.columns(2)
+                with left:
+                    if row["kind"] in {"photo", "pdf"}:
+                        show_image(row)
+                    elif aligned:
+                        show_image(aligned)
+                    else:
+                        st.caption("연결된 슬라이드 없음")
+                with right:
+                    excerpt = aligned if aligned and row["kind"] == "photo" else row
+                    st.success("원본 SHA-256 일치")
+                    st.caption(clean(excerpt.get("url") or excerpt["locator"]))
+                    if excerpt.get("uuid"):
+                        st.caption(clean(f"{excerpt['uuid']} · {excerpt['start_kst']} – {excerpt['end_kst']} KST"))
+                    st.info(clean(excerpt["text"]))
+
+with drafting:
+    if sessions:
+        sid = st.selectbox("초안 세션", sessions, format_func=lambda s: clean(titles[s]))
+        for label, kind in [("링크드인 행사 후기 초안", "linkedin"), ("회사 출장보고서·회의록 초안", "business_report")]:
+            if st.button(label):
+                state.draft_result = pipe.draft_output(sid, kind)
+        draft = state.draft_result
+        if draft and draft.session_id == sid:
+            st.caption(draft.status_note)
+            st.markdown(clean(draft.markdown))
+            st.download_button("Markdown 다운로드", clean(draft.markdown), file_name=draft.kind + ".md")
+            if draft.recommended_slides:
+                columns = st.columns(len(draft.recommended_slides))
+                for column, ref in zip(columns, draft.recommended_slides):
+                    if row := store.resolve_citation(ref.citation_key):
+                        with column:
+                            show_image(row, width=220)
+    else:
+        st.info("폴더를 수집하면 세션별 초안을 작성할 수 있습니다.")

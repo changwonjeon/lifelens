@@ -295,3 +295,107 @@ def test_invalid_update_preserves_bundle(setup):
     with pytest.raises(ValueError, match="Source changed"):
         store.upsert_session("session-04", "Lab", "", [row | {"sha256": "incorrect"}])
     assert all(p.read_bytes() == contents for p, contents in before.items())
+
+
+def text_pdf(path, pages):
+    # 외부 글꼴이나 PDF 작성 라이브러리 없이 검색 가능한 합성 PDF를 만든다.
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+               f"<< /Type /Pages /Count {len(pages)} /Kids [".encode() +
+               b" ".join(f"{4+2*i} 0 R".encode() for i in range(len(pages))) + b"] >>",
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    for i, text in enumerate(pages):
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] "
+                       f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5+2*i} 0 R >>".encode())
+        stream = f"BT /F1 10 Tf 12 150 Td ({text}) Tj ET".encode()
+        objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
+    data = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(data))
+        data.extend(f"{i} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref = len(data)
+    data.extend(f"xref\n0 {len(objects)+1}\n0000000000 65535 f \n".encode())
+    for offset in offsets:
+        data.extend(f"{offset:010} 00000 n \n".encode())
+    data.extend(f"trailer\n<< /Root 1 0 R /Size {len(objects)+1} >>\nstartxref\n{xref}\n%%EOF".encode())
+    path.write_bytes(data)
+
+
+def test_pdf_pages_cache_search_and_integrity(tmp_path, monkeypatch):
+    from pathlib import Path
+    from lifelens.ingest import load_pdf
+
+    root = tmp_path / "inputs"
+    root.mkdir()
+    pdf = root / "sample.pdf"
+    text_pdf(pdf, ["Synthetic orbital laboratory manual", "", ""])
+    ocr = Mock(return_value=["자유주제 마감 09:45까지.\n자유주제 제출물은 실험 영상과 기록 링크.",
+                             "실험 포털에 양식을 등록하고 팀 대표가 제출한다."])
+    monkeypatch.setattr("lifelens.ingest._vision_text", ocr)
+    config = LifeLensConfig(data_dir=tmp_path / "data")
+    rag = Mock()
+    pipe = LifeLensPipeline(config, autorag_client=rag)
+    report = pipe.ingest_folder(root, allow_web=False)
+    assert report.pdf_pages == 3 and report.errors == 0
+    assert len(ocr.call_args.args[0]) == 2
+    with monkeypatch.context() as m:
+        m.setattr("lifelens.ingest.subprocess.run", Mock(side_effect=AssertionError))
+        doc = load_pdf(pdf, root, config.data_dir / "cache")
+    assert doc.pages[0].text == "Synthetic orbital laboratory manual"
+    assert len(doc.sha256) == 64
+    for page in doc.pages:
+        assert Path(page.page_image_path).name == f"page-{page.page_number}.png"
+        with Image.open(page.page_image_path) as image:
+            image.verify()
+    question = "해커톤에서 자유주제는 언제까지 마감이고, 제출물과 제출 절차는 무엇인가요?"
+    key = f"sessions/{doc.source_id}.md"
+    rag.search.return_value = SearchResult("", [{"source": key}])
+    for remote in (False, True):
+        result = pipe.ask(question, use_autorag=remote)
+        assert result.search_mode == ("autorag" if remote else "local_fallback")
+        assert "09:45" in result.answer and "포털" in result.answer and "기록 링크" in result.answer
+        assert {r.citation_key for r in result.citations} == {key+"#pdf-p2", key+"#pdf-p3"}
+    assert pipe.ingest_folder(root, allow_web=False).wiki_update.diff_text == ""
+    assert pipe.ask("내년 분기 매출 목표 수치는 얼마인가요?", use_autorag=False).abstained
+    Path(doc.pages[0].page_image_path).write_bytes(b"changed image")
+    assert pipe.wiki_store.resolve_citation(key+"#pdf-p1") is None
+    pdf.write_bytes(b"changed")
+    assert pipe.wiki_store.resolve_citation(key+"#pdf-p2") is None
+    assert pipe.ask(question, use_autorag=False).abstained
+    (root/"linked.pdf").symlink_to(pdf)
+    with pytest.raises(ValueError):
+        load_pdf(root/"linked.pdf", root, config.data_dir)
+
+
+def test_draft_fallback_and_model(setup):
+    root, config, qwen, rag = setup
+    pipe = LifeLensPipeline(config, qwen, rag)
+    pipe.ingest_folder(root)
+    for kind in ("linkedin", "business_report"):
+        offline = pipe.draft_output("session-04", kind)
+        assert offline.citations and offline.recommended_slides and "로컬" in offline.status_note
+        assert all(r.citation_key in offline.markdown for r in offline.citations)
+    keys = list(pipe.wiki_store.searchable_records())[:3]
+    qwen.chat_text = Mock(return_value=json.dumps([dict(text="합성 검토", citation_key=k) for k in keys]))
+    assert "합성 검토" in pipe.draft_output("session-04", "business_report").markdown
+    qwen.chat_text.side_effect = TimeoutError()
+    assert "로컬" in pipe.draft_output("session-04", "linkedin").status_note
+
+
+def test_pdf_without_vision_and_duplicate_inputs(tmp_path, monkeypatch):
+    from lifelens.ingest import _vision_text
+
+    folder = tmp_path / "input"
+    folder.mkdir()
+    first = folder / "alpha.pdf"
+    text_pdf(first, ["", "Independent synthetic content for the second page"])
+    (folder / "beta.pdf").write_bytes(first.read_bytes())
+    monkeypatch.setattr("lifelens.ingest.sys.platform", "linux")
+    assert _vision_text(["image.png"], tmp_path) == [""]
+    pipe = LifeLensPipeline(LifeLensConfig(data_dir=tmp_path/"data"))
+    report = pipe.ingest_folder(folder, allow_web=False, refresh_autorag=False)
+    assert report.pdf_pages == 2 and report.wiki_update.sources_added == 2
+    rows = pipe.wiki_store.records()
+    empty = next(r for r in rows.values() if r["page_number"] == 1)
+    assert empty["text"] == "" and empty["locator"] == first.name
+    assert pipe.ingest_folder(folder, allow_web=False, refresh_autorag=False).wiki_update.diff_text == ""

@@ -1,9 +1,7 @@
 # 런타임 OKF 세션과 출처 레지스트리를 병합하고 원본 인용을 검증한다.
 import difflib
 import json
-import os
 import re
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -11,25 +9,7 @@ import yaml
 
 from .ingest import KST, file_hash, fingerprint, safe_path
 from .models import WikiUpdateReport
-
-
-def write_atomic(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as tmp:
-        try:
-            tmp.write(text)
-            tmp.close()
-            os.replace(tmp.name, path)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
-
-
-def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-
-
-def write_json(path, data):
-    write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2))
+from .storage import read_json, write_atomic, write_json
 
 
 class WikiStore:
@@ -60,8 +40,14 @@ class WikiStore:
         try:
             root = Path(record["base_dir"])
             path = safe_path(root / record["locator"], root)
-            if path.is_file() and file_hash(path) == record["sha256"]:
-                return record
+            if not path.is_file() or file_hash(path) != record["sha256"]:
+                return None
+            if record["kind"] == "pdf":
+                images = self.registry_path.parent.absolute() / "cache/pdf_pages" / record["sha256"]
+                png = safe_path(Path(record["page_image_path"]), images)
+                if file_hash(png) != record["page_image_sha256"]:
+                    return None
+            return record
         except (ValueError, OSError):
             pass
         return None
@@ -78,7 +64,7 @@ class WikiStore:
         changed = False
         for source in sources:
             sid = source["source_id"]
-            if not re.fullmatch(r"(slide|para|web)-[\w-]+", sid):
+            if not re.fullmatch(r"(?:slide|para|web)-[\w-]+|pdf-p[1-9]\d*", sid):
                 raise ValueError("Invalid source identifier")
             key = f"{page}#{sid}"
             old = registry.get(key)
@@ -95,6 +81,8 @@ class WikiStore:
                             (previous and old_meta["title"] == title and old_meta.get("summary", "") == summary)):
             return WikiUpdateReport(skipped_duplicates=duplicates)
         rows = [v for k, v in sorted(registry.items()) if k.startswith(page + "#")]
+        if rows and all(row["kind"] == "pdf" for row in rows):
+            rows.sort(key=lambda row: row["page_number"])
         ids = {row["source_id"] for row in rows}
         if any(row.get("paragraph_id") and row["paragraph_id"] not in ids for row in rows):
             raise ValueError("Unresolved timeline link")
@@ -117,6 +105,8 @@ class WikiStore:
         lines = ["---", header.rstrip(), "---", "", f"# {title}", "", summary, ""]
         for row in rows:
             ref = row["source_id"]
+            if row["kind"] == "pdf":
+                lines.extend([f'<a id="{ref}"></a>', f'## {row["page_number"]}쪽', ""])
             lines.extend([f'{row["text"]} [^{ref}]', ""])
             if row["kind"] == "photo":
                 assumed = ", assumed KST" if row["timezone_assumed"] else ""

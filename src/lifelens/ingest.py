@@ -5,6 +5,8 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from http.client import HTTPException
@@ -15,7 +17,9 @@ from urllib.request import HTTPRedirectHandler, build_opener
 
 from PIL import Image
 
-from .models import PhotoItem, TranscriptParagraph, TranscriptRecord, WebDocument
+from .models import PdfDocument, PdfPage, PhotoItem, TranscriptParagraph, TranscriptRecord, WebDocument
+
+from .storage import read_json, update_lock, write_json
 
 KST = timezone(timedelta(hours=9))
 PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png"}
@@ -215,3 +219,61 @@ def load_web_sources(input_dir: Path, allow_network: bool = True) -> tuple[list[
             except (OSError, ValueError, URLError, HTTPException, LookupError, EOFError) as exc:
                 errors.append(f"Web source unavailable ({type(exc).__name__})")
     return docs, errors
+
+
+def _vision_text(images, cache_dir):
+    if sys.platform != "darwin" or not shutil.which("swift"):
+        return [""] * len(images)
+    try:
+        result = subprocess.run(
+            ["swift", "-module-cache-path", str(cache_dir / "swift_modules"),
+             str(Path(__file__).with_name("vision.swift")), *images],
+            check=True, capture_output=True, text=True, timeout=120 + 30 * len(images))
+        return json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return [""] * len(images)
+
+
+def load_pdf(path: Path, base_dir: Path, cache_dir: Path) -> PdfDocument:
+    # Streamlit 세션들이 같은 캐시 파일과 렌더링 디렉터리를 동시에 갱신하지 않도록 한다.
+    with update_lock(cache_dir / ".pdf.lock"):
+        return _load_pdf(path, base_dir, cache_dir)
+
+
+def _load_pdf(path, base_dir, cache_dir):
+    path = safe_path(path, base_dir)
+    digest = file_hash(path)
+    cache_dir = cache_dir.absolute()
+    cache_path = cache_dir / "pdf_cache.json"
+    cache = read_json(cache_path)
+    if digest in cache:
+        pages = [PdfPage(**row) for row in cache[digest]]
+    else:
+        def run(args):
+            return subprocess.run(args, check=True, capture_output=True, timeout=180,
+                                  env=os.environ | {"LC_ALL": "C"}).stdout
+
+        info = run(["pdfinfo", path]).decode(errors="replace")
+        match = re.search(r"^Pages:\s+(\d+)", info, re.M)
+        if not match:
+            raise ValueError("Missing PDF page count")
+        count = int(match[1])
+        texts = run(["pdftotext", "-layout", "-enc", "UTF-8", path, "-"]).decode().split("\f")
+        directory = cache_dir / "pdf_pages" / digest
+        directory.mkdir(parents=True, exist_ok=True)
+        run(["pdftoppm", "-r", "144", "-png", path, directory / "page"])
+        pages = []
+        for number in range(1, count + 1):
+            png = directory / f"page-{number}.png"
+            padded = directory / f"page-{number:0{len(str(count))}d}.png"
+            if padded != png:
+                padded.replace(png)
+            pages.append(PdfPage(number, texts[number-1].strip(), str(png), file_hash(png)))
+        sparse = [page for page in pages if len("".join(page.text.split())) < 20]
+        if sparse:
+            for page, text in zip(sparse, _vision_text([p.page_image_path for p in sparse], cache_dir),
+                                  strict=True):
+                page.text = text.strip() or page.text
+        cache[digest] = [asdict(page) for page in pages]
+        write_json(cache_path, cache)
+    return PdfDocument("pdf-" + digest, "pdf", digest, str(path.relative_to(base_dir.absolute())), pages)

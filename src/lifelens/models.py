@@ -72,6 +72,10 @@ class IngestReport:
     wiki_update: WikiUpdateReport = field(default_factory=WikiUpdateReport)
     photos_scanned: int = 0
     photos_selected: int = 0
+    transcript_paragraphs: int = 0
+    pdf_pages: int = 0
+    web_documents: int = 0
+    errors: int = 0
     unsupported_count: int = 0
     vl_cache_hits: int = 0
     vl_calls: int = 0
@@ -92,4 +96,27 @@ class AnswerResult:
     citations: list[CitationRef]
     search_mode: Literal["autorag", "local_fallback", "cached"]
     latency_sec: float
+    status_note: str
+
+
+@dataclass
+class PdfPage:
+    page_number: int
+    text: str
+    page_image_path: str
+    page_image_sha256: str
+
+
+@dataclass
+class PdfDocument(SourceRecord):
+    pages: list[PdfPage]
+
+
+@dataclass
+class DraftResult:
+    kind: str
+    session_id: str
+    markdown: str
+    recommended_slides: list[CitationRef]
+    citations: list[CitationRef]
     status_note: str
