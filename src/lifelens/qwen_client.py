@@ -2,12 +2,17 @@
 import base64
 import io
 import json
+import re
 import time
 
 from openai import APIError, APIStatusError, OpenAI
 from PIL import Image, ImageOps
 
 from .config import LifeLensConfig
+
+
+def strip_codefence(text):
+    return re.sub(r"^```(?:[a-zA-Z]+)?\s*\n?(.*?)\s*```$", r"\1", text.strip(), flags=re.S).strip()
 
 
 class QwenError(RuntimeError):
@@ -76,9 +81,9 @@ class QwenClient:
             {"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": uri}},
         ]}], model)
         try:
-            data = json.loads(response.strip().removeprefix("```json").removesuffix("```").strip())
+            data = json.loads(strip_codefence(response))
         except ValueError:
-            raise QwenError("Invalid observation JSON") from None
+            data = dict(title="", ocr_text=strip_codefence(response), key_points=[], uncertainty="plain text")
         fields = ("title", "ocr_text", "uncertainty")
         if (not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in fields)
                 or not isinstance(data.get("key_points"), list)
