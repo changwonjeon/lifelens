@@ -183,6 +183,8 @@ def load_web_sources(input_dir: Path, allow_network: bool = True) -> tuple[list[
     root = input_dir.absolute()
     def add(locator, body, digest):
         paragraphs = [s.strip() for s in body.splitlines() if s.strip()]
+        if locator.startswith("https://"):
+            paragraphs = list(dict.fromkeys(paragraphs))[:40]
         if paragraphs:
             if locator.startswith("https://"):
                 digest = fingerprint("\n".join(paragraphs))
@@ -246,6 +248,7 @@ def _load_pdf(path, base_dir, cache_dir):
     cache_dir = cache_dir.absolute()
     cache_path = cache_dir / "pdf_cache.json"
     cache = read_json(cache_path)
+    vision_pages_requested = 0
     if digest in cache:
         pages = [PdfPage(**row) for row in cache[digest]]
     else:
@@ -270,10 +273,12 @@ def _load_pdf(path, base_dir, cache_dir):
                 padded.replace(png)
             pages.append(PdfPage(number, texts[number-1].strip(), str(png), file_hash(png)))
         sparse = [page for page in pages if len("".join(page.text.split())) < 20]
+        vision_pages_requested = len(sparse)
         if sparse:
             for page, text in zip(sparse, _vision_text([p.page_image_path for p in sparse], cache_dir),
                                   strict=True):
                 page.text = text.strip() or page.text
         cache[digest] = [asdict(page) for page in pages]
         write_json(cache_path, cache)
-    return PdfDocument("pdf-" + digest, "pdf", digest, str(path.relative_to(base_dir.absolute())), pages)
+    return PdfDocument("pdf-" + digest, "pdf", digest, str(path.relative_to(base_dir.absolute())), pages,
+                       vision_pages_requested)

@@ -181,6 +181,29 @@ def test_search_modes_and_abstention(setup):
         assert answer.abstained and answer.answer == ABSTENTION and not answer.citations
 
 
+def test_progress_and_grounded_history(setup):
+    root, config, qwen, rag = setup
+    pipe = LifeLensPipeline(config, qwen, rag)
+    seen = []
+    report = pipe.ingest_folder(root, progress_cb=seen.append)
+    assert seen == report.trace and "색인 갱신 완료" in seen[-1]
+    assert any("test-vl" in line for line in seen)
+    qwen.chat_text = Mock(wraps=qwen.chat_text)
+    history = [dict(role="user", content=f"Earlier {i}") for i in range(6)]
+    rag.search.return_value = SearchResult("", [{"source": "sessions/session-04.md"}])
+    seen.clear()
+    answer = pipe.ask("Quartz", history=history, progress_cb=seen.append)
+    assert seen == answer.trace and len(seen) == 5
+    assert "AutoRAG Agent 검색 완료" in seen[1] and "무결성 검증 완료" in seen[-1]
+    prompt = json.loads(qwen.chat_text.call_args.args[0])
+    assert prompt["history"] == history[-4:]
+    assert list(prompt["evidence"].values()) == ["Quartz analysis details"]
+    rag.search.return_value = SearchError("https://sensitive.invalid")
+    absent = pipe.ask("Volcanology", history=[dict(role="assistant", content=answer.answer)])
+    assert absent.abstained and qwen.chat_text.call_count == 1
+    assert "폴백" in absent.trace[1] and all("sensitive" not in line for line in absent.trace)
+
+
 def test_failures_and_retry(setup):
     root, config, qwen, rag = setup
     rag.refresh.side_effect = TimeoutError()
@@ -337,6 +360,7 @@ def test_pdf_pages_cache_search_and_integrity(tmp_path, monkeypatch):
     pipe = LifeLensPipeline(config, autorag_client=rag)
     report = pipe.ingest_folder(root, allow_web=False)
     assert report.pdf_pages == 3 and report.errors == 0
+    assert any("Vision OCR 신규 요청 2쪽" in line for line in report.trace)
     assert len(ocr.call_args.args[0]) == 2
     with monkeypatch.context() as m:
         m.setattr("lifelens.ingest.subprocess.run", Mock(side_effect=AssertionError))

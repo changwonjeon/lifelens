@@ -52,13 +52,21 @@ def test_offline_user_flow(tmp_path, monkeypatch):
     assert (report.photos_selected, report.transcript_paragraphs, report.pdf_pages,
             report.web_documents, report.errors) == (2, 2, 1, 1, 0)
     assert app.session_state["last_diff"]
-    app.text_input(key="question").set_value("Copper")
-    click("질문하기")
+    assert app.session_state["last_ingest_trace"] == report.trace
+    app.chat_input[0].set_value("Copper").run()
+    assert not app.exception
+    history = list(app.session_state["chat_history"])
+    assert len(history) == 5 and history[-1]["query"] == "Copper"
+    assert len(app.chat_message) == 2 * len(history)
+    assert sum(e.label == "⚙️ 시스템 진행 과정 (AutoRAG · Qwen API)" for e in app.expander) == len(history)
+    assert any(m.value == history[-1]["result"].trace[-1] for m in app.markdown)
+    assert any(m.value == report.trace[-1] for m in app.markdown)
     result = app.session_state["qa_result"]
     citation = result.citations[0].citation_key
     click(citation)
     assert app.session_state["selected_citation_key"] == citation
     assert app.session_state["qa_result"] == result
+    assert app.session_state["chat_history"] == history
     app.selectbox[1].select("session-04").run()
     for kind, label in [("linkedin", "링크드인 행사 후기 초안"), ("business_report", "회사 출장보고서·회의록 초안")]:
         click(label)
@@ -69,13 +77,17 @@ def test_offline_user_flow(tmp_path, monkeypatch):
     assert app.session_state["last_diff"] == ""
     click("Session 04에서 발표된 내년 분기 매출 목표 수치는 얼마인가요?")
     assert app.session_state["qa_result"].abstained
-    app.text_input(key="question").set_value("orbital")
-    click("질문하기")
+    app.chat_input[0].set_value("orbital").run()
     key = app.session_state["qa_result"].citations[0].citation_key
     assert key.endswith("#pdf-p1")
     click(key)
     assert app.session_state["selected_citation_key"] == key
     assert any(item.value == "원본 SHA-256 일치" for item in app.success)
+    app.button(key="cite_4_0").click().run()
+    assert app.session_state["selected_citation_key"] == citation and len(app.chat_message) == 14
+    click("대화 초기화")
+    assert not app.chat_message and app.session_state["chat_history"] == []
+    assert app.session_state["selected_citation_key"] is None and app.session_state["qa_result"] is None
 
 
 def test_configured_import(tmp_path, monkeypatch):

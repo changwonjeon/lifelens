@@ -9,7 +9,7 @@ from PIL import Image
 
 from lifelens.config import LifeLensConfig
 from lifelens.ingest import safe_path
-from lifelens.pipeline import LifeLensPipeline
+from lifelens.pipeline import LifeLensPipeline, model_label
 from lifelens.tiro_client import TiroMCPClient, TiroMCPError
 
 st.set_page_config(page_title="LifeLens", layout="wide")
@@ -71,17 +71,20 @@ with st.sidebar:
         state.pipeline_config = config
         for name in ("ingest_report", "qa_result", "selected_citation_key", "draft_result", "last_diff"):
             state[name] = None
+        state.chat_history = []
+        state.last_ingest_trace = []
     pipe = state.pipeline
     store = pipe.wiki_store
     for label, ready in ((base.model or "deepseek-v4.1-flash", base.text_ready()),
                          (base.vl_model or "qwen3.8-flash", base.vision_ready()),
                          (base.embedding_model or "qwen3.7-text-embedding", base.embedding_ready())):
-        st.badge(clean(label) + (" · 설정됨" if ready else " · 미설정"))
+        st.badge(model_label(config, label) + (" · 설정됨" if ready else " · 미설정"))
     st.badge("Tiro MCP: 준비됨" if config.tiro_mcp_ready() else "Tiro MCP: .env 미설정 (로컬 JSON 폴백)")
     st.badge("AutoRAG Agent · " + ("색인됨" if pipe.indexed else "색인 대기" if use_rag else "비활성"))
 
 ingest, qa, drafting = st.tabs(["수집 & 위키 Diff", "질의 & 원본 인용 (Q&A)", "실전 결과물 초안"])
 with ingest:
+    import_guid = None
     folder = input_dir if st.button("폴더 수집 실행") else None
     with st.expander("Tiro MCP에서 직접 불러오기"):
         if not config.tiro_mcp_ready():
@@ -96,23 +99,33 @@ with ingest:
                     index = st.selectbox("Tiro 노트", range(len(notes)),
                                          format_func=lambda i: clean(notes[i].get("title") or f"노트 {i+1}"))
                     if st.button("선택한 노트 가져오기 & 수집"):
-                        imported = TiroMCPClient(config).import_note_to_folder(
-                            notes[index]["noteGuid"], data_dir / "tiro_imports")
-                        folder = imported.parent
+                        import_guid = notes[index]["noteGuid"]
                 elif notes == []:
                     st.info("가져올 노트가 없습니다.")
             except TiroMCPError as exc:
                 st.error(str(exc))
             except OSError:
                 st.error("Tiro 노트를 저장할 폴더의 접근 권한을 확인하세요.")
-    if folder is not None:
-        try:
-            report = pipe.ingest_folder(folder, allow_web=allow_web, run_vl=run_vl,
-                                        max_vl_images=limit, time_margin_minutes=margin, refresh_autorag=use_rag)
-            state.ingest_report = report
-            state.last_diff = report.wiki_update.diff_text
-        except (OSError, ValueError):
-            st.error("입력 폴더와 데이터 폴더의 경로 및 접근 권한을 확인하세요.")
+    if folder is not None or import_guid is not None:
+        with st.status("에이전트 수집 및 AutoRAG 색인 진행 중...", expanded=True) as status:
+            try:
+                if import_guid is not None:
+                    status.write("Tiro MCP 노트 가져오는 중...")
+                    folder = TiroMCPClient(config).import_note_to_folder(import_guid, data_dir / "tiro_imports").parent
+                report = pipe.ingest_folder(folder, allow_web=allow_web, run_vl=run_vl, max_vl_images=limit,
+                                            time_margin_minutes=margin, refresh_autorag=use_rag,
+                                            progress_cb=status.write)
+                state.ingest_report = report
+                state.last_ingest_trace = (["Tiro MCP 노트 가져오기 완료"] if import_guid else []) + report.trace
+                state.last_diff = report.wiki_update.diff_text
+                status.update(label="수집·색인 완료", state="complete")
+            except (OSError, ValueError, TiroMCPError):
+                status.update(label="수집 실패", state="error")
+                st.error("입력 폴더와 데이터 폴더의 접근 권한 및 수집 설정을 확인하세요.")
+    elif state.last_ingest_trace:
+        with st.expander("최근 수집·색인 진행 과정"):
+            for line in state.last_ingest_trace:
+                st.write(line)
     report = state.ingest_report
     if report:
         metrics = [("사진 선별 / 스캔", f"{report.photos_selected} / {report.photos_scanned}"),
@@ -161,22 +174,54 @@ with qa:
         if st.button(question):
             state.question = question
             submitted = question
-    query = st.text_input("질문", key="question")
-    if st.button("질문하기"):
-        submitted = query
-    if submitted:
-        state.qa_result = pipe.ask(submitted, use_autorag=use_rag)
+    if st.button("대화 초기화"):
+        state.chat_history = []
+        state.qa_result = None
         state.selected_citation_key = None
-    result = state.qa_result
-    if result:
-        st.badge("AutoRAG Agent" if result.search_mode == "autorag" else "Local Fallback")
-        st.caption(f"{result.latency_sec:.2f}초")
-        if result.abstained:
-            st.warning("근거 부족으로 답변을 유보했습니다.")
-        st.markdown(clean(result.answer))
-        for ref in result.citations:
-            if st.button(ref.citation_key, key="cite-" + ref.citation_key):
-                state.selected_citation_key = ref.citation_key
+
+    history = state.chat_history
+    conversation = st.container()
+    inspector = st.container()
+    typed = st.chat_input("세션 기록이나 후속 질문을 입력하세요...")
+    submitted = submitted or typed
+    with conversation:
+        queries = [turn["query"] for turn in history]
+        if submitted:
+            queries.append(submitted)
+        for idx, query in enumerate(queries):
+            with st.chat_message("user"):
+                st.write(clean(query))
+            with st.chat_message("assistant"):
+                if idx == len(history):
+                    context = []
+                    for turn in history[-2:]:
+                        context.extend([{"role": "user", "content": turn["query"]},
+                                        {"role": "assistant", "content": turn["result"].answer}])
+                    with st.status("AutoRAG · Qwen API 실행 중...", expanded=True) as status:
+                        result = pipe.ask(query, use_autorag=use_rag, history=context, progress_cb=status.write)
+                        status.update(label="질의 처리 완료", state="complete", expanded=False)
+                    history.append({"query": query, "result": result})
+                    state.qa_result = result
+                    state.selected_citation_key = None
+                else:
+                    result = history[idx]["result"]
+                with st.expander("⚙️ 시스템 진행 과정 (AutoRAG · Qwen API)",
+                                 expanded=(idx == len(queries) - 1)):
+                    st.badge("AutoRAG Agent" if result.search_mode == "autorag" else "Local Fallback")
+                    chat = model_label(config, config.model or "deepseek-v4.1-flash")
+                    embedding = model_label(config, config.embedding_model or "qwen3.7-text-embedding")
+                    st.caption(f"답변 {chat}{' (미설정)' if not config.model else ''} · "
+                               f"임베딩 {embedding}{' (미설정)' if not config.embedding_model else ''} · {result.latency_sec:.2f}초")
+                    for line in result.trace:
+                        st.write(line)
+                if result.abstained:
+                    st.warning(clean(result.answer))
+                else:
+                    st.markdown(clean(result.answer))
+                for c_idx, citation in enumerate(result.citations):
+                    if st.button(citation.citation_key, key=f"cite_{idx}_{c_idx}"):
+                        state.selected_citation_key = citation.citation_key
+    with inspector:
         key = state.selected_citation_key
         if key:
             row = store.resolve_citation(key)

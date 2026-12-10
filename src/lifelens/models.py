@@ -81,6 +81,7 @@ class IngestReport:
     vl_calls: int = 0
     links: list[AlignedLink] = field(default_factory=list)
     status_notes: list[str] = field(default_factory=list)
+    trace: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -97,6 +98,7 @@ class AnswerResult:
     search_mode: Literal["autorag", "local_fallback", "cached"]
     latency_sec: float
     status_note: str
+    trace: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -110,6 +112,7 @@ class PdfPage:
 @dataclass
 class PdfDocument(SourceRecord):
     pages: list[PdfPage]
+    vision_pages_requested: int = 0
 
 
 @dataclass
