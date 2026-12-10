@@ -3,11 +3,13 @@ import os
 import re
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import streamlit as st
 from PIL import Image
 
 from lifelens.config import LifeLensConfig
+from lifelens.event_context import EventContextGenerator, session_line
 from lifelens.ingest import safe_path
 from lifelens.pipeline import LifeLensPipeline, model_label
 from lifelens.tiro_client import TiroMCPClient, TiroMCPError
@@ -122,6 +124,7 @@ with st.sidebar:
         state.pop("tiro_notes", None)
         state.pipeline = LifeLensPipeline(config)
         state.pipeline_config = config
+        state.pop("event_result", None)
         for name in ("ingest_report", "qa_result", "selected_citation_key", "draft_result", "last_diff"):
             state[name] = None
         state.chat_history = []
@@ -142,7 +145,7 @@ with st.sidebar:
             st.markdown(f"**{label}**")
             st.badge(detail, color="green" if ready else "gray")
 
-ingest, qa, drafting = st.tabs(["📂 자료 수집 · 노트", "💬 AI 질의 · 인용 채팅", "✍️ 후기 · 출장보고서"])
+ingest, qa, drafting, pre_event = st.tabs(["📂 자료 수집 · 노트", "💬 AI 질의 · 인용 채팅", "✍️ 후기 · 출장보고서", "🗓️ 행사 준비 (Tiro 1000자)"])
 with ingest:
     st.header("세션 자료 모으기")
     import_guid = None
@@ -342,3 +345,78 @@ with drafting:
                             show_image(row, width=220)
     else:
         st.info("폴더를 수집하면 세션별 초안을 작성할 수 있습니다.")
+
+with pre_event:
+    st.header("Tiro에 붙여넣을 행사 일정 준비")
+    event_url = st.text_input("행사 URL")
+    event_name = st.text_input("행사명/검색어")
+    event_text = st.text_area("안내 이메일·텍스트 붙여넣기", key="event_text")
+    image_path = st.text_input("일정표 이미지 경로", help="입력 폴더 안의 이미지 경로")
+    upload = st.file_uploader("일정표 이미지 업로드", type=["jpg", "jpeg", "png"])
+    url_only = st.checkbox("제공 URL만 사용")
+    preferred = st.text_input("선호 트랙", placeholder="Track A")
+    excludes = st.text_input("해커톤 등 제외 키워드", placeholder="쉼표로 구분")
+    event_limit = st.selectbox("목표 글자수", [500, 1000, 1500], index=1)
+    event_config = replace(config, input_dir=input_dir)
+    generator = EventContextGenerator(event_config)
+
+    def run_event(action, **kwargs):
+        try:
+            with TemporaryDirectory() as directory:
+                generator_for_input = generator
+                path = image_path
+                if upload:
+                    root = Path(directory)
+                    path = root / ("schedule" + Path(upload.name).suffix)
+                    path.write_bytes(upload.getvalue())
+                    generator_for_input = EventContextGenerator(replace(event_config, input_dir=root))
+                state.event_result = getattr(generator_for_input, action)(
+                    **kwargs, schedule_image_path=path or None, char_limit=event_limit)
+        except (ValueError, OSError) as exc:
+            st.error(clean(exc))
+
+    if st.button("행사 정보 분석 & 일정 생성"):
+        run_event("generate", url=event_url.strip(), event_name=event_name, email_text=event_text,
+                  preferred_tracks=preferred, exclude_keywords=excludes, url_only=url_only)
+    result = state.get("event_result")
+    if result:
+        event = result.state
+        by_id = {s.session_id: s for s in event.sessions}
+        for warning in event.warnings:
+            st.warning(warning)
+        for source in event.sources:
+            if source.type == "candidate":
+                st.text(" · ".join(filter(None, [source.note, source.url])))
+        if result.question:
+            st.info(result.question)
+        for left, right in result.conflicts:
+            st.warning(f"{by_id[left].title} ↔ {by_id[right].title}")
+        selected = []
+        if event.sessions:
+            with st.expander("트랙별 참석 세션 선택", expanded=result.needs_selection):
+                for group in dict.fromkeys(s.track_id for s in event.sessions):
+                    st.write(group or "공통 · 개별 세션")
+                    for s in event.sessions:
+                        if s.track_id == group and st.checkbox(session_line(s),
+                                value=s.session_id in event.attendance.selected_session_ids,
+                                key=f"pick_{event.event_id}_{event.revision}_{s.session_id}"):
+                            selected.append(s.session_id)
+                if st.button(f"선택 확정 & {event_limit:,}자 생성"):
+                    try:
+                        state.event_result = generator.apply_followup(event, selected_session_ids=selected,
+                                                                      char_limit=event_limit)
+                        st.rerun()
+                    except (OSError, ValueError) as exc:
+                        st.error(clean(exc))
+            instruction = st.text_input("후속 수정 요청", placeholder="Lang2SQL로 용어 정정, 해커톤 제외, 연사 이름 + 세션 추가")
+            if st.button("변경 반영"):
+                run_event("apply_followup", state=event, instruction=instruction)
+                if state.event_result is not result:
+                    st.rerun()
+        if result.text and event_limit == result.char_limit:
+            st.badge(f"{len(result.text)} / {result.char_limit}자")
+            st.code(result.text, language=None)
+            st.download_button("참석 일정 .txt 다운로드", result.text.encode("utf-8"),
+                               file_name=event.event_id + ".txt", mime="text/plain")
+        elif event_limit != result.char_limit and event.sessions:
+            st.caption("선택 확정 버튼을 누르면 변경한 글자수를 적용합니다.")

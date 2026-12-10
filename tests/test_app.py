@@ -6,6 +6,7 @@ from unittest.mock import Mock
 from pathlib import Path
 
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from test_pipeline import photo, text_pdf, tiro
@@ -38,8 +39,8 @@ def test_offline_user_flow(tmp_path, monkeypatch):
     assert not app.exception
     assert any(item.label == "Tiro MCP에서 직접 불러오기" for item in app.expander)
     assert any("로컬 JSON" in item.value for item in app.info)
-    assert [tab.label for tab in app.tabs] == ["📂 자료 수집 · 노트", "💬 AI 질의 · 인용 채팅", "✍️ 후기 · 출장보고서"]
-    assert [box.label for box in app.checkbox] == ["AutoRAG Agent 사용", "QWEN API 슬라이드 OCR 사용", "공식 웹 페이지 함께 수집"]
+    assert [tab.label for tab in app.tabs[:3]] == ["📂 자료 수집 · 노트", "💬 AI 질의 · 인용 채팅", "✍️ 후기 · 출장보고서"]
+    assert [box.label for box in app.sidebar.checkbox] == ["AutoRAG Agent 사용", "QWEN API 슬라이드 OCR 사용", "공식 웹 페이지 함께 수집"]
     assert app.slider(key="max_vl_images").max == 10
     assert app.slider(key="max_vl_images").value == 6
     assert app.slider(key="time_margin_minutes").value == 5
@@ -180,3 +181,26 @@ def test_bundled_demo_session(tmp_path, monkeypatch):
         assert draft.kind == kind and draft.markdown and draft.citations and draft.recommended_slides
     for section in ("1. 요약", "2. 행사 정보", "3. 세션별 요약", "4. 결론 및 인사이트"):
         assert f"## {section}" in draft.markdown
+
+
+def test_pre_event_preview_and_export(tmp_path, monkeypatch):
+    download = Mock(wraps=st.download_button)
+    monkeypatch.setattr(st, "download_button", download)
+    monkeypatch.setenv("LIFELENS_DATA_DIR", str(tmp_path))
+    app = AppTest.from_file(str(Path(__file__).parents[1] / "src/lifelens/app.py")).run()
+    assert app.tabs[3].label == "🗓️ 행사 준비 (Tiro 1000자)"
+    app.text_area(key="event_text").set_value("행사명: 합성 행사\n10:00~11:00 실습")
+    next(b for b in app.button if b.label == "행사 정보 분석 & 일정 생성").click().run()
+    assert not app.exception
+    result = app.session_state["event_result"]
+    assert app.tabs[3].code[0].value == result.text and "10:00~11:00 | 실습" in result.text
+    assert app.tabs[3].get("download_button")[0].label == "참석 일정 .txt 다운로드"
+    assert download.call_args.args[1] == result.text.encode("utf-8")
+    assert download.call_args.kwargs["file_name"].endswith(".txt")
+    app.text_area(key="event_text").set_value("13:00~14:00 [Track A] 실습 A\n13:00~14:00 [Track B] 실습 B")
+    next(b for b in app.button if b.label == "행사 정보 분석 & 일정 생성").click().run()
+    assert not app.tabs[3].code and not app.tabs[3].get("download_button")
+    next(box for box in app.checkbox if "실습 B" in box.label).check()
+    next(b for b in app.button if b.label == "선택 확정 & 1,000자 생성").click().run()
+    assert not app.exception and "실습 B" in app.tabs[3].code[0].value
+    assert "실습 A" not in app.tabs[3].code[0].value
