@@ -8,3 +8,11 @@ dependencies = [
     "pyyaml>=6.0.4",
     "streamlit>=1.68.0",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

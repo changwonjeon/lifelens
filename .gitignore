@@ -1,10 +1,11 @@
-.venv/
-.env
-.env.*
+/input/
+/data/
+/.env
+/.env.*
 !.env.example
-data/
-.streamlit/secrets.toml
+/.venv/
+/.streamlit/secrets.toml
 __pycache__/
-.pytest_cache/
+/.pytest_cache/
 .DS_Store
 _inbox/
